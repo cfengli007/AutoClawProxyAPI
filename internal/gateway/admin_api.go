@@ -960,3 +960,56 @@ func (s *Server) handleAdminClearLogs(w http.ResponseWriter, _ *http.Request) {
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"message": "内存日志已清空"})
 }
+
+// handleAdminHealReport 返回最近一轮自愈效果报告与当前账号标签快照。
+func (s *Server) handleAdminHealReport(w http.ResponseWriter, _ *http.Request) {
+	var report any
+	if s.scheduler != nil && s.scheduler.Healer() != nil {
+		report = s.scheduler.Healer().LastReport()
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"report": report,
+		"tags":   s.pool.Tags().Snapshot(),
+		"config": map[string]any{
+			"probe_every_n": 10,
+			"ratio_threshold_percent": 20,
+			"probe_models":  []string{"glm-5.4", "glm-5.3"},
+		},
+	})
+}
+
+// handleAdminHealRun 手动触发一轮完整自愈（内部先 ProbeAll）。
+func (s *Server) handleAdminHealRun(w http.ResponseWriter, r *http.Request) {
+	if s.scheduler == nil || s.scheduler.Healer() == nil {
+		writeJSON(w, http.StatusServiceUnavailable, map[string]any{"error": "healer not ready"})
+		return
+	}
+	go s.scheduler.Healer().Run(r.Context())
+	writeJSON(w, http.StatusAccepted, map[string]any{"ok": true, "message": "自愈已触发，稍后查看报告"})
+}
+
+// handleAdminSetTag 手动改标签（quota / reachable）。
+func (s *Server) handleAdminSetTag(w http.ResponseWriter, r *http.Request) {
+	id := r.PathValue("id")
+	var body struct {
+		Quota     *string `json:"quota"`
+		Model     string  `json:"model"`
+		Reachable *bool   `json:"reachable"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]any{"error": err.Error()})
+		return
+	}
+	tags := s.pool.Tags()
+	if body.Reachable != nil {
+		tags.SetReachable(id, *body.Reachable)
+	}
+	if body.Quota != nil && strings.TrimSpace(body.Model) != "" {
+		q := accounts.QuotaHas
+		if strings.EqualFold(*body.Quota, "none") {
+			q = accounts.QuotaNone
+		}
+		tags.SetQuota(id, body.Model, q)
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true})
+}

@@ -369,10 +369,11 @@ func (s *Server) noReadyAccountError(targets []accounts.RouteTarget, requestedMo
 	for _, target := range targets {
 		if remain, cooling := s.pool.ModelQuotaCooldown(target.UpstreamModel); cooling {
 			secs := int(remain.Seconds()) + 1
+			_ = secs
 			return &protocol.UpstreamError{
 				HTTPStatus: http.StatusPaymentRequired,
 				Kind:       protocol.ErrorKindHardCredit,
-				Message:    fmt.Sprintf("模型 %s 上游免费额度已耗尽，预计 %d 秒后自动重试", requestedModel, secs),
+				Message:    fmt.Sprintf("模型 %s 免费额度已用完（今日已出局），将于北京时间 00:00 自动恢复", requestedModel),
 				RetryAfter: remain,
 			}
 		}

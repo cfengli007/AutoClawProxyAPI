@@ -18,6 +18,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"autoclaw2api/internal/config"
@@ -52,6 +53,8 @@ type Manager struct {
 	poolRR         uint64
 	healthWakeCh   chan struct{}
 	probeSlots     chan struct{}
+	probeGen       atomic.Int64
+	onProbeDone    func(gen int64)
 }
 
 // NewManager 初始化代理池管理器，加载持久化数据并在首次升级时兼容迁移旧版静态代理配置。
@@ -973,7 +976,65 @@ func (m *Manager) ProbeAll(ctx context.Context) int {
 		}(id)
 	}
 	wg.Wait()
+	gen := m.probeGen.Add(1)
+	if m.onProbeDone != nil {
+		m.onProbeDone(gen)
+	}
 	return len(ids)
+}
+
+// SetOnProbeDone 注册测活完成回调（参数为累计测活轮次），供自愈按 N 轮触发。
+func (m *Manager) SetOnProbeDone(fn func(gen int64)) {
+	m.onProbeDone = fn
+}
+
+// HealthyNodeIDs 返回当前 healthy 的启用节点 ID 列表（unknown/checking/unhealthy 不参与）。
+func (m *Manager) HealthyNodeIDs() []string {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	out := make([]string, 0, len(m.state.Nodes))
+	for _, n := range m.state.Nodes {
+		if !n.Enabled {
+			continue
+		}
+		h := m.health[n.ID]
+		if h != nil && h.Status == StatusHealthy && !h.Checking {
+			out = append(out, n.ID)
+		}
+	}
+	sort.Strings(out)
+	return out
+}
+
+// ClearAllAccountBindings 清空全部账号绑定（含手动 fixed）。自愈阶段 7 猛药专用。
+func (m *Manager) ClearAllAccountBindings() int {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	n := len(m.state.Bindings)
+	m.state.Bindings = map[string]Binding{}
+	_ = m.saveLocked()
+	return n
+}
+
+// AccountBinding 返回账号当前绑定（无绑定时 Mode=inherit）。
+func (m *Manager) AccountBinding(accountID string) Binding {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	if b, ok := m.state.Bindings[accountID]; ok {
+		return b
+	}
+	return Binding{Mode: ModeInherit}
+}
+
+// ListAccountBindings 返回全部账号绑定快照。
+func (m *Manager) ListAccountBindings() map[string]Binding {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	out := make(map[string]Binding, len(m.state.Bindings))
+	for k, v := range m.state.Bindings {
+		out[k] = v
+	}
+	return out
 }
 
 func (m *Manager) recordProbeResult(id string, ok bool, latencyMS int64, errMsg string) {

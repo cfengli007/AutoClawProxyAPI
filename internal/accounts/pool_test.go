@@ -181,17 +181,21 @@ func TestPoolModelScopedQuotaCooldown(t *testing.T) {
 	if acc.EffectiveStatus(time.Now()) != StatusOnline {
 		t.Fatalf("模型级额度错误后账号应保持在线，实际: %s", acc.EffectiveStatus(time.Now()))
 	}
-	if remain, cooling := pool.ModelQuotaCooldown("zaicoding_glm-5.3"); !cooling || remain <= 0 {
-		t.Fatalf("应记录该模型的额度冷却: remain=%v cooling=%v", remain, cooling)
+	if pool.Tags().Quota("autoclawcn-q1", "zaicoding_glm-5.3") != QuotaNone {
+		t.Fatalf("810000 应给该账号该模型打 quota=none 标签")
 	}
-	if _, cooling := pool.ModelQuotaCooldown("zai_auto"); cooling {
-		t.Fatalf("其它模型不应受该额度冷却影响")
+	// 仅一个号 none 时全池未耗尽
+	if _, cooling := pool.ModelQuotaCooldown("zaicoding_glm-5.3"); cooling {
+		t.Fatalf("仅单账号 none 不应判定全池额度耗尽")
+	}
+	if pool.Tags().Quota("autoclawcn-q1", "zai_auto") != QuotaHas {
+		t.Fatalf("其它模型不应受该额度标签影响")
 	}
 
-	// 2. 该模型调度应跳过已冷却账号
+	// 2. 该模型调度应跳过已打 none 标签的账号
 	got, acquired := pool.AcquireStickyForModel(protocol.RegionCN, "", nil, "zaicoding_glm-5.3")
 	if !acquired || got.ID != "autoclawcn-q2" {
-		t.Fatalf("额度冷却模型应跳过 q1 只调度 q2: got=%v acquired=%v", got, acquired)
+		t.Fatalf("quota none 模型应跳过 q1 只调度 q2: got=%v acquired=%v", got, acquired)
 	}
 
 	// 3. 其它模型仍可调度到 q1
@@ -204,7 +208,7 @@ func TestPoolModelScopedQuotaCooldown(t *testing.T) {
 		seen[a.ID] = true
 	}
 	if !seen["autoclawcn-q1"] {
-		t.Fatalf("其它模型仍应能调度到已进行模型级冷却的账号")
+		t.Fatalf("其它模型仍应能调度到已进行模型级额度标签的账号")
 	}
 
 	// 4. 账号级额度错误仍按账号级长冷却处理（回归）
@@ -214,13 +218,19 @@ func TestPoolModelScopedQuotaCooldown(t *testing.T) {
 		t.Fatalf("账号级额度错误应设置账号级冷却: %+v", acc2)
 	}
 
-	// 5. 已停用账号上残留的模型冷却不应影响对外错误判定
+	// 5. 全部可用账号 none 后才判定全池耗尽；已停用账号不参与
+	pool.Tags().SetQuota("autoclawcn-q2", "zaicoding_glm-5.3", QuotaNone)
+	if remain, cooling := pool.ModelQuotaCooldown("zaicoding_glm-5.3"); !cooling || remain <= 0 {
+		t.Fatalf("全池 none 应判定额度耗尽: remain=%v cooling=%v", remain, cooling)
+	}
 	disabled := true
 	if err := pool.UpdateMeta("autoclawcn-q1", nil, nil, &disabled); err != nil {
 		t.Fatal(err)
 	}
-	if _, cooling := pool.ModelQuotaCooldown("zaicoding_glm-5.3"); cooling {
-		t.Fatalf("已停用账号的残留模型冷却不应参与错误判定")
+	pool.Tags().SetQuota("autoclawcn-q1", "zaicoding_glm-5.3", QuotaHas)
+	if _, cooling := pool.ModelQuotaCooldown("zaicoding_glm-5.3"); !cooling {
+		// q2 仍 none，q1 停用 → 全池可用只剩 q2 的 none
+		t.Fatalf("停用后剩余可用账号 none 仍应判定耗尽")
 	}
 }
 

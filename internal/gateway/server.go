@@ -160,6 +160,11 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /api/admin/checkin/run", s.withPanelAuth(s.handleAdminCheckinRun))
 	mux.HandleFunc("GET /api/admin/checkin/history", s.withPanelAuth(s.handleAdminCheckinHistory))
 
+	// 调度与自愈
+	mux.HandleFunc("GET /api/admin/heal/report", s.withPanelAuth(s.handleAdminHealReport))
+	mux.HandleFunc("POST /api/admin/heal/run", s.withPanelAuth(s.handleAdminHealRun))
+	mux.HandleFunc("PUT /api/admin/accounts/{id}/tags", s.withPanelAuth(s.handleAdminSetTag))
+
 	// 模型路由
 	mux.HandleFunc("GET /api/admin/models", s.withPanelAuth(s.handleAdminModels))
 	mux.HandleFunc("POST /api/admin/models/refresh", s.withPanelAuth(s.handleAdminRefreshModels))

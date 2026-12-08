@@ -15,6 +15,13 @@ import (
 	"autoclaw2api/internal/proxypool"
 )
 
+// isAutoModel 判断是否为 auto 系模型（zai_auto / auto-fast 等）。
+// auto 几乎所有账号都能用，选号时反向加权（低分优先），高分留给 5.4/5.3。
+func isAutoModel(model string) bool {
+	m := strings.ToLower(strings.TrimSpace(model))
+	return strings.Contains(m, "auto")
+}
+
 // Status 描述账号当前在调度池中的运行状态。
 type Status string
 
@@ -114,6 +121,9 @@ type AccountView struct {
 	CheckinMsg      string               `json:"checkin_msg,omitempty"`
 	TotalRequests   int64                `json:"total_requests"`
 	FailedCount     int64                `json:"failed_count"`
+	Reachable       bool                 `json:"reachable"`
+	FailStreak      int                  `json:"fail_streak"`
+	QuotaNone       []string             `json:"quota_none,omitempty"`
 	ProxyRoute      *proxypool.RouteInfo `json:"proxy_route,omitempty"`
 }
 
@@ -141,7 +151,7 @@ type stickyBinding struct {
 	expiresAt time.Time
 }
 
-// Pool 管理任意数量的国内版与国际版账号，支持目录热更新、轮询调度、短时会话粘性与故障冷却。
+// Pool 管理任意数量的国内版与国际版账号，支持目录热更新、SWRR 加权调度、短时会话粘性与故障冷却。
 type Pool struct {
 	mu               sync.RWMutex
 	cfgMgr           *config.Manager
@@ -149,8 +159,10 @@ type Pool struct {
 	items            map[string]*Account
 	order            []string
 	rrIndex          map[string]uint64
+	swrrCurrent      map[string]float64 // SWRR 平滑加权轮询的当前权重
 	sticky           map[string]stickyBinding
 	stickyTTL        time.Duration
+	tags             *TagStore
 	balanceSnapshots map[string]BalanceSnapshot
 	balanceUsage     map[string][]BalanceChangeRecord
 	balanceEvents    map[string][]BalanceChangeRecord
@@ -164,8 +176,10 @@ func NewPool(cfgMgr *config.Manager, logger *logging.Logger) (*Pool, error) {
 		logger:           logger,
 		items:            make(map[string]*Account),
 		rrIndex:          make(map[string]uint64),
+		swrrCurrent:      make(map[string]float64),
 		sticky:           make(map[string]stickyBinding),
 		stickyTTL:        defaultStickyTTL,
+		tags:             NewTagStore(cfgMgr.Get().DataDir),
 		balanceSnapshots: make(map[string]BalanceSnapshot),
 		balanceUsage:     make(map[string][]BalanceChangeRecord),
 		balanceEvents:    make(map[string][]BalanceChangeRecord),
@@ -177,6 +191,11 @@ func NewPool(cfgMgr *config.Manager, logger *logging.Logger) (*Pool, error) {
 	p.loadBalanceHistoryLocked()
 	p.mu.Unlock()
 	return p, nil
+}
+
+// Tags 返回账号标签存储（额度 / 可达 / 失败台账）。
+func (p *Pool) Tags() *TagStore {
+	return p.tags
 }
 
 // AuthDir 返回当前配置的凭证目录路径。
@@ -309,14 +328,16 @@ func (p *Pool) acquire(region protocol.Region, stickyKey string, exclude map[str
 	}
 	key := strings.TrimSpace(stickyKey)
 
+	// 零点（北京时间）全量重置标签
+	p.tags.MaybeResetAtMidnight(now)
+
 	if key != "" {
 		if b, ok := p.sticky[key]; ok {
 			if now.Before(b.expiresAt) {
 				if exclude == nil || !exclude[b.accountID] {
 					if acc, exists := p.items[b.accountID]; exists &&
 						(region == "" || acc.Cred.Region == region) &&
-						acc.EffectiveStatus(now) == StatusOnline &&
-						!acc.modelCooling(model, now) {
+						p.eligibleLocked(acc, model, now) {
 						p.sticky[key] = stickyBinding{
 							accountID: acc.ID,
 							expiresAt: now.Add(ttl),
@@ -341,10 +362,7 @@ func (p *Pool) acquire(region protocol.Region, stickyKey string, exclude map[str
 		if region != "" && acc.Cred.Region != region {
 			continue
 		}
-		if acc.EffectiveStatus(now) != StatusOnline {
-			continue
-		}
-		if acc.modelCooling(model, now) {
+		if !p.eligibleLocked(acc, model, now) {
 			continue
 		}
 		candidates = append(candidates, acc)
@@ -353,14 +371,7 @@ func (p *Pool) acquire(region protocol.Region, stickyKey string, exclude map[str
 		return nil, false
 	}
 
-	rrKey := string(region)
-	if rrKey == "" {
-		rrKey = "all"
-	}
-	idx := p.rrIndex[rrKey] % uint64(len(candidates))
-	p.rrIndex[rrKey]++
-
-	chosen := candidates[idx]
+	chosen := p.pickSWRRLocked(candidates, model)
 	chosen.TotalRequests++
 	if key != "" {
 		p.pruneStickyLocked(now)
@@ -371,6 +382,102 @@ func (p *Pool) acquire(region protocol.Region, stickyKey string, exclude map[str
 	}
 	snap := *chosen
 	return &snap, true
+}
+
+// eligibleLocked 判定账号是否进入候选集。
+// 硬过滤：Enabled && 在线 && 无模型冷却 && quota!=none && (积分未知 || 积分>0) && 非三振。
+// 失败台账（EOF）在自愈三振判定前不参与过滤。
+func (p *Pool) eligibleLocked(acc *Account, model string, now time.Time) bool {
+	if acc.EffectiveStatus(now) != StatusOnline {
+		return false
+	}
+	if acc.modelCooling(model, now) {
+		return false
+	}
+	// 积分 = 0 → 直接出局（含已知且 <=0）
+	if acc.BalanceKnown && acc.Balance <= 0 {
+		return false
+	}
+	// quota 标签：none = 当天该模型出局
+	if p.tags.Quota(acc.ID, model) == QuotaNone {
+		return false
+	}
+	// 三振剔除（Reachable=false）
+	if !p.tags.Reachable(acc.ID) {
+		return false
+	}
+	return true
+}
+
+// pickSWRRLocked 平滑加权轮询（SWRR）：cw[i]+=w[i]，选 argmax，cw[选中]-=Σw。
+// 权重=积分（未知=池中位数）；auto 系反向：max(200, 2×中位数−积分)。
+func (p *Pool) pickSWRRLocked(candidates []*Account, model string) *Account {
+	median := p.balanceMedianLocked()
+	weights := make([]float64, len(candidates))
+	var total float64
+	for i, acc := range candidates {
+		w := selectionWeight(acc, model, median)
+		if w < 1 {
+			w = 1
+		}
+		weights[i] = w
+		total += w
+	}
+
+	swrrKey := strings.ToLower(strings.TrimSpace(model))
+	if swrrKey == "" {
+		swrrKey = "all"
+	}
+	if p.swrrCurrent == nil {
+		p.swrrCurrent = make(map[string]float64)
+	}
+
+	bestIdx := 0
+	bestVal := -1.0
+	for i, acc := range candidates {
+		p.swrrCurrent[acc.ID] += weights[i]
+		if p.swrrCurrent[acc.ID] > bestVal {
+			bestVal = p.swrrCurrent[acc.ID]
+			bestIdx = i
+		}
+	}
+	chosen := candidates[bestIdx]
+	p.swrrCurrent[chosen.ID] -= total
+	return chosen
+}
+
+// selectionWeight 计算选号权重（不含可达性乘区，可达性由候选过滤硬剔除）。
+func selectionWeight(acc *Account, model string, median float64) float64 {
+	bal := median
+	if acc.BalanceKnown {
+		bal = acc.Balance
+	}
+	if isAutoModel(model) {
+		w := 2*median - bal
+		if w < 200 {
+			w = 200
+		}
+		return w
+	}
+	if bal <= 0 {
+		return 1
+	}
+	return bal
+}
+
+// balanceMedianLocked 返回已知积分的中位数（未知余额账号的中性权重基准）。
+func (p *Pool) balanceMedianLocked() float64 {
+	vals := make([]float64, 0, len(p.items))
+	for _, acc := range p.items {
+		if acc.BalanceKnown && acc.Balance > 0 {
+			vals = append(vals, acc.Balance)
+		}
+	}
+	if len(vals) == 0 {
+		return 5000
+	}
+	sort.Float64s(vals)
+	return vals[len(vals)/2]
 }
 
 // StickyAccountRegion 查询会话粘性键当前有效绑定的在线账号所在区域（用于跨区别名优先命中粘性区域）。
@@ -426,7 +533,7 @@ func (p *Pool) pruneStickyLocked(now time.Time) {
 	}
 }
 
-// ReportSuccess 标记账号本次调用成功，清理残余错误状态。
+// ReportSuccess 标记账号本次调用成功，清理残余错误状态并清零失败台账。
 func (p *Pool) ReportSuccess(id string) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
@@ -435,6 +542,7 @@ func (p *Pool) ReportSuccess(id string) {
 		acc.CooldownUntil = time.Time{}
 		acc.CooldownKind = ""
 	}
+	p.tags.ClearFail(id)
 }
 
 // ReportError 根据错误分级更新账号冷却或失效状态。
@@ -463,21 +571,17 @@ func (p *Pool) reportError(id, model string, uerr *protocol.UpstreamError) {
 	acc.LastError = uerr.Message
 
 	now := time.Now()
-	modelKey := ""
+
+	// 模型免费额度耗尽（810000）→ 打 quota=none 标签（当天出局，零点重置）。
+	// 不再走 ModelCooldowns 30 分钟复活，消灭「反复撞墙」。
 	if uerr.Kind == protocol.ErrorKindHardCredit && uerr.ModelScoped {
-		modelKey = normalizeModelCooldownKey(model)
-	}
-	if modelKey != "" {
-		dur := time.Duration(retryCfg.LongCooldownSec) * time.Second
-		if uerr.RetryAfter > dur {
-			dur = uerr.RetryAfter
+		if key := normalizeModelCooldownKey(model); key != "" {
+			p.tags.SetQuota(id, key, QuotaNone)
+			if p.logger != nil {
+				p.logger.Warn("Accounts", "账号 [%s] 模型 %s 免费额度耗尽，已打 none 标签（零点重置）", acc.Cred.DisplayLabel(), key)
+			}
+			return
 		}
-		if acc.ModelCooldowns == nil {
-			acc.ModelCooldowns = make(map[string]ModelCooldownState)
-		}
-		p.pruneModelCooldownsLocked(acc, now)
-		acc.ModelCooldowns[modelKey] = ModelCooldownState{Until: now.Add(dur), Kind: "hard_credit"}
-		return
 	}
 
 	switch uerr.Kind {
@@ -493,12 +597,23 @@ func (p *Pool) reportError(id, model string, uerr *protocol.UpstreamError) {
 		acc.CooldownUntil = now.Add(dur)
 		acc.CooldownKind = "hard_credit"
 	case protocol.ErrorKindSoftRate:
+		// 含 810001 高负载：短冷却，不打任何标签、不刷 token
 		dur := time.Duration(retryCfg.ShortCooldownSec) * time.Second
 		if uerr.RetryAfter > 0 {
 			dur = uerr.RetryAfter
 		}
 		acc.CooldownUntil = now.Add(dur)
 		acc.CooldownKind = "soft_rate"
+	case protocol.ErrorKindTransient:
+		// 网络类失败（EOF/timeout 等）记入失败台账，入待修队列。
+		// 台账在自愈三振判定前不参与前台过滤。
+		if protocol.IsNetworkError(uerr) || uerr.HTTPStatus == 0 {
+			p.tags.AddFail(id)
+			if p.logger != nil {
+				p.logger.Warn("Accounts", "账号 [%s] 网络失败台账=%d: %s",
+					acc.Cred.DisplayLabel(), p.tags.FailStreak(id), uerr.Message)
+			}
+		}
 	}
 }
 
@@ -511,7 +626,8 @@ func (p *Pool) pruneModelCooldownsLocked(acc *Account, now time.Time) {
 	}
 }
 
-// ModelQuotaCooldown 返回指定上游模型在池内最早的剩余额度冷却时间（用于对外返回额度类错误）。
+// ModelQuotaCooldown 返回指定上游模型在池内是否全部被 quota 标签封死。
+// 若所有可用账号该模型均为 none，返回到北京零点的剩余时间（用于对外返回额度类错误）。
 func (p *Pool) ModelQuotaCooldown(model string) (time.Duration, bool) {
 	key := normalizeModelCooldownKey(model)
 	if key == "" {
@@ -520,24 +636,31 @@ func (p *Pool) ModelQuotaCooldown(model string) (time.Duration, bool) {
 	p.mu.RLock()
 	defer p.mu.RUnlock()
 	now := time.Now()
-	var best time.Duration
-	found := false
+	total := 0
+	none := 0
 	for _, acc := range p.items {
-		// 已停用或已失效账号不参与调度，其残留的模型冷却不应影响对外错误判定。
 		if acc.Cred.Disabled || acc.SessionDead {
 			continue
 		}
-		st, ok := acc.ModelCooldowns[key]
-		if !ok || !now.Before(st.Until) {
+		if acc.BalanceKnown && acc.Balance <= 0 {
 			continue
 		}
-		remain := st.Until.Sub(now)
-		if !found || remain < best {
-			best = remain
-			found = true
+		total++
+		if p.tags.Quota(acc.ID, key) == QuotaNone {
+			none++
 		}
 	}
-	return best, found
+	if total == 0 || none < total {
+		return 0, false
+	}
+	// 全池该模型 none → 到北京零点
+	loc, err := time.LoadLocation("Asia/Shanghai")
+	if err != nil {
+		loc = time.FixedZone("CST", 8*3600)
+	}
+	local := now.In(loc)
+	midnight := time.Date(local.Year(), local.Month(), local.Day(), 0, 0, 0, 0, loc).Add(24 * time.Hour)
+	return midnight.Sub(now), true
 }
 
 // GetByID 获取指定账号的快照副本。
@@ -611,6 +734,9 @@ func (p *Pool) ListViews() []AccountView {
 			CheckinMsg:      acc.CheckinMsg,
 			TotalRequests:   acc.TotalRequests,
 			FailedCount:     acc.FailedCount,
+			Reachable:       p.tags.Reachable(acc.ID),
+			FailStreak:      p.tags.FailStreak(acc.ID),
+			QuotaNone:       p.tags.QuotaNoneModels(acc.ID),
 		})
 	}
 	return views
@@ -840,6 +966,7 @@ func (p *Pool) Delete(id string) error {
 	p.rebuildOrderLocked()
 	p.mu.Unlock()
 
+	p.tags.Remove(id)
 	if err := os.Remove(filePath); err != nil && !os.IsNotExist(err) {
 		return err
 	}

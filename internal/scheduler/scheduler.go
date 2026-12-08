@@ -46,13 +46,14 @@ type CheckinRecord struct {
 	Source         string          `json:"source"` // auto | manual
 }
 
-// Engine 驱动 Token 自动续期、每日定时签到、余额同步与凭证目录热重载。
+// Engine 驱动 Token 自动续期、每日定时签到、余额同步、凭证目录热重载与后台自愈。
 type Engine struct {
 	cfgMgr   *config.Manager
 	pool     *accounts.Pool
 	router   *accounts.Router
 	proxyMgr *proxypool.Manager
 	logger   *logging.Logger
+	healer   *Healer
 
 	mu             sync.RWMutex
 	history        []CheckinRecord
@@ -74,8 +75,17 @@ func New(cfgMgr *config.Manager, pool *accounts.Pool, router *accounts.Router, p
 		refreshBackoff: make(map[string]refreshBackoffState),
 		checkinStagger: defaultCheckinStagger,
 	}
+	e.healer = NewHealer(DefaultHealConfig(), pool, proxyMgr, logger)
+	e.healer.SetBalanceRefresher(func(ctx context.Context, id string) (float64, error) {
+		return e.RefreshAccountBalanceWithTrigger(ctx, id, "heal")
+	})
 	e.loadHistory()
 	return e
+}
+
+// Healer 返回后台自愈器（供手动触发与 UI 查询）。
+func (e *Engine) Healer() *Healer {
+	return e.healer
 }
 
 func defaultCheckinStagger() time.Duration {
@@ -154,6 +164,11 @@ func (e *Engine) History(limit int) []CheckinRecord {
 
 // Start 启动后台定时调度协程。
 func (e *Engine) Start(ctx context.Context) {
+	// 自愈：每 N 次代理测活（默认 10 → 10 分钟）触发一轮完整自愈
+	e.proxyMgr.SetOnProbeDone(func(gen int64) {
+		go e.healer.TriggerByProbe(ctx, gen)
+	})
+
 	// 启动后异步预热：实时同步双区模型目录并拉取一次余额
 	go func() {
 		warmupCtx, cancel := context.WithTimeout(ctx, 45*time.Second)

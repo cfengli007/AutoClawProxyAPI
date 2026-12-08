@@ -628,8 +628,8 @@ footer{
                 <th>区域</th>
                 <th>状态</th>
                 <th>出口绑定</th>
-                <th>积分余额</th>
-                <th>Token 有效期</th>
+                <th style="cursor:pointer;user-select:none" onclick="toggleAccSort('balance')" title="点击按积分排序">积分余额 <span id="accSortBalArrow"></span></th>
+                <th style="cursor:pointer;user-select:none" onclick="toggleAccSort('expires_at')" title="点击按有效期排序">Token 有效期</th>
                 <th>今日签到</th>
                 <th>操作</th>
               </tr>
@@ -1319,6 +1319,96 @@ const THEMES = {
 let currentTheme = localStorage.getItem('ac2a_theme') || 'green';
 let cachedRouting = { prefix_mode:'both', disabled_models:[], aliases:{} };
 let cachedAccounts = [];
+let accSortKey = localStorage.getItem('acc_sort_key') || 'balance';
+let accSortDesc = localStorage.getItem('acc_sort_desc') !== '0';
+
+function toggleAccSort(key){
+  if (accSortKey === key){ accSortDesc = !accSortDesc; }
+  else { accSortKey = key; accSortDesc = true; }
+  localStorage.setItem('acc_sort_key', accSortKey);
+  localStorage.setItem('acc_sort_desc', accSortDesc ? '1' : '0');
+  renderAccountsTable();
+}
+
+function sortedAccounts(){
+  const list = [...(cachedAccounts || [])];
+  const dir = accSortDesc ? -1 : 1;
+  list.sort((a, b) => {
+    // 未知余额/有效期固定排尾
+    if (accSortKey === 'balance'){
+      const av = a.balance_known ? a.balance : null;
+      const bv = b.balance_known ? b.balance : null;
+      if (av === null && bv === null) return 0;
+      if (av === null) return 1;
+      if (bv === null) return -1;
+      return (av - bv) * dir;
+    }
+    if (accSortKey === 'expires_at'){
+      const av = a.expires_at || 0, bv = b.expires_at || 0;
+      if (!av && !bv) return 0;
+      if (!av) return 1;
+      if (!bv) return -1;
+      return (av - bv) * dir;
+    }
+    return 0;
+  });
+  return list;
+}
+
+function renderAccountsTable(){
+  const tbody = document.getElementById('accountsTbody');
+  const arrow = document.getElementById('accSortBalArrow');
+  if (arrow) arrow.textContent = accSortKey === 'balance' ? (accSortDesc ? '↓' : '↑') : '';
+  const list = sortedAccounts();
+  if (!list.length){
+    tbody.innerHTML = '<tr><td colspan="9" class="dim">当前暂无账号，点击上方「+ 添加账号」通过短信、OAuth 或 JSON 导入。</td></tr>';
+    return;
+  }
+  tbody.innerHTML = list.map(a => {
+    const regBadge = a.region === 'global' ? '<span class="badge global">Global</span>' : '<span class="badge cn">CN</span>';
+    const bal = a.balance_known ? `<span class="ok">${Math.round(a.balance).toLocaleString()}</span>` : '<span class="dim">—</span>';
+    const ci = a.checked_in_today ? '<span class="ok">● 已签</span>' : (a.checkin_status === 'failed' ? `<span class="err" title="${esc(a.checkin_msg)}">✕ 失败</span>` : '<span class="dim">○ 待签</span>');
+    const routeTxt = (a.proxy_route && a.proxy_route.summary) ? a.proxy_route.summary : '继承区域 → 直连';
+    const quotaNone = (a.quota_none && a.quota_none.length) ? ` <span class="err" title="额度已用完：${esc(a.quota_none.join(','))}">quota</span>` : '';
+    const unreach = a.reachable === false ? ' <span class="err" title="三振剔除">⊘</span>' : '';
+    return `<tr>
+      <td><input type="checkbox" class="acc-chk" value="${esc(a.id)}"></td>
+      <td>
+        <div class="hl">${esc(a.label)}${unreach}${quotaNone}</div>
+        <div class="dim" style="font-size:11px">${esc(a.file_name)}${a.note ? ' · ' + esc(a.note) : ''}${a.fail_streak ? ' · 台账+' + a.fail_streak : ''}</div>
+      </td>
+      <td>${regBadge}</td>
+      <td>${renderStatusDot(a)}</td>
+      <td><span class="dim" style="font-size:12px">${esc(routeTxt)}</span></td>
+      <td>${bal}</td>
+      <td>${formatExpiry(a.expires_at)}</td>
+      <td>${ci}</td>
+      <td>
+        <div style="display:flex;gap:4px;flex-wrap:wrap">
+          <button class="btn sm" onclick="openAccProxyModal('${esc(a.id)}')">代理</button>
+          <button class="btn sm" onclick="openEditModal('${esc(a.id)}')">别名</button>
+          <button class="btn sm" onclick="toggleAccount('${esc(a.id)}', ${!a.disabled})">${a.disabled ? '启用' : '停用'}</button>
+          <button class="btn sm" onclick="refreshOneBalance('${esc(a.id)}')">余额</button>
+          <button class="btn sm" onclick="openBalHistModal('${esc(a.id)}', '${esc(a.label)}')">积分流水</button>
+          <button class="btn sm" onclick="refreshOneToken('${esc(a.id)}')">续期</button>
+          <button class="btn sm" onclick="checkinOne('${esc(a.id)}')">签到</button>
+          <button class="btn sm danger" onclick="deleteAccount('${esc(a.id)}')">删除</button>
+        </div>
+      </td>
+    </tr>`;
+  }).join('');
+}
+
+async function loadAccounts(){
+  try{
+    const d = await apiFetch('/api/admin/accounts');
+    cachedAccounts = d.accounts || [];
+    document.getElementById('accCountHint').textContent = `共 ${cachedAccounts.length} 个账号`;
+    renderAccountsTable();
+  } catch(e){
+    if (!String(e.message).includes('登录')) toast('加载账号列表失败: ' + e.message, true);
+  }
+}
 let cachedProxies = [];
 let cachedMihomo = { binary_found:false, running:false, enabled:false, nodes:[], subscriptions:['','',''], download:{ status:'idle' } };
 let mhDownloadTimer = 0;
@@ -1595,52 +1685,6 @@ curl ${origin}/v1/messages \\
 }
 
 /* ====== 账号管理 ====== */
-async function loadAccounts(){
-  try{
-    const d = await apiFetch('/api/admin/accounts');
-    cachedAccounts = d.accounts || [];
-    document.getElementById('accCountHint').textContent = `共 ${cachedAccounts.length} 个账号`;
-    const tbody = document.getElementById('accountsTbody');
-    if (!cachedAccounts.length){
-      tbody.innerHTML = '<tr><td colspan="9" class="dim">当前暂无账号，点击上方「+ 添加账号」通过短信、OAuth 或 JSON 导入。</td></tr>';
-      return;
-    }
-    tbody.innerHTML = cachedAccounts.map(a => {
-      const regBadge = a.region === 'global' ? '<span class="badge global">Global</span>' : '<span class="badge cn">CN</span>';
-      const bal = a.balance_known ? `<span class="ok">${Math.round(a.balance).toLocaleString()}</span>` : '<span class="dim">—</span>';
-      const ci = a.checked_in_today ? '<span class="ok">● 已签</span>' : (a.checkin_status === 'failed' ? `<span class="err" title="${esc(a.checkin_msg)}">✕ 失败</span>` : '<span class="dim">○ 待签</span>');
-      const routeTxt = (a.proxy_route && a.proxy_route.summary) ? a.proxy_route.summary : '继承区域 → 直连';
-      return `<tr>
-        <td><input type="checkbox" class="acc-chk" value="${esc(a.id)}"></td>
-        <td>
-          <div class="hl">${esc(a.label)}</div>
-          <div class="dim" style="font-size:11px">${esc(a.file_name)}${a.note ? ' · ' + esc(a.note) : ''}</div>
-        </td>
-        <td>${regBadge}</td>
-        <td>${renderStatusDot(a)}</td>
-        <td><span class="dim" style="font-size:12px">${esc(routeTxt)}</span></td>
-        <td>${bal}</td>
-        <td>${formatExpiry(a.expires_at)}</td>
-        <td>${ci}</td>
-        <td>
-          <div style="display:flex;gap:4px;flex-wrap:wrap">
-            <button class="btn sm" onclick="openAccProxyModal('${esc(a.id)}')">代理</button>
-            <button class="btn sm" onclick="openEditModal('${esc(a.id)}')">别名</button>
-            <button class="btn sm" onclick="toggleAccount('${esc(a.id)}', ${!a.disabled})">${a.disabled ? '启用' : '停用'}</button>
-            <button class="btn sm" onclick="refreshOneBalance('${esc(a.id)}')">余额</button>
-            <button class="btn sm" onclick="openBalHistModal('${esc(a.id)}', '${esc(a.label)}')">积分流水</button>
-            <button class="btn sm" onclick="refreshOneToken('${esc(a.id)}')">续期</button>
-            <button class="btn sm" onclick="checkinOne('${esc(a.id)}')">签到</button>
-            <button class="btn sm danger" onclick="deleteAccount('${esc(a.id)}')">删除</button>
-          </div>
-        </td>
-      </tr>`;
-    }).join('');
-  } catch(e){
-    if (!String(e.message).includes('登录')) toast('加载账号列表失败: ' + e.message, true);
-  }
-}
-
 function toggleSelectAll(checked){ document.querySelectorAll('.acc-chk').forEach(c => c.checked = checked); }
 function selectedAccountIDs(){ return Array.from(document.querySelectorAll('.acc-chk:checked')).map(c => c.value); }
 

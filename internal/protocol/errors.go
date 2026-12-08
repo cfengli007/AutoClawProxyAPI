@@ -62,6 +62,30 @@ func IsQuotaBizCode(code int64) bool {
 	return code == BizCodeModelQuotaExhausted
 }
 
+// IsHighLoadBizCode 判断业务码是否为上游高负载限流码（810001）。
+func IsHighLoadBizCode(code int64) bool {
+	return code == BizCodeHighLoad
+}
+
+// IsNetworkError 判断错误是否为网络层故障（EOF / timeout / 连接拒绝等），
+// 用于账号失败台账归因（节点/链路问题），与业务错误区分。
+func IsNetworkError(err error) bool {
+	if err == nil {
+		return false
+	}
+	s := strings.ToLower(err.Error())
+	for _, p := range []string{
+		"eof", "i/o timeout", "connection reset", "connection refused",
+		"broken pipe", "no such host", "network is unreachable",
+		"tls handshake", "unexpected eof", "dial tcp", "context deadline exceeded",
+	} {
+		if strings.Contains(s, p) {
+			return true
+		}
+	}
+	return false
+}
+
 // errorPhraseRule 定义按响应文本关键词命中后的分级规则。
 type errorPhraseRule struct {
 	kind        ErrorKind
@@ -90,6 +114,14 @@ var errorClassifierTable = []errorPhraseRule{
 			"quota exceeded", "quota exhaust", "payment required", "not enough credit",
 			"insufficient balance", "balance not enough", "limit reached", "usage limit",
 			"余额不足", "额度不足", "积分不足", "积分用完", "额度用尽", "没有积分", "配额不足",
+		},
+	},
+	{
+		kind:       ErrorKindSoftRate,
+		httpStatus: http.StatusTooManyRequests,
+		phrases: []string{
+			"high demand", "try again shortly", "try again later",
+			"rate limit", "too many requests", "服务繁忙", "稍后再试",
 		},
 	},
 	{
@@ -151,6 +183,17 @@ func ClassifyError(httpStatus int, bizCode int64, body string, retryAfter time.D
 			Message:     msg,
 			RetryAfter:  retryAfter,
 			ModelScoped: true,
+		}
+	}
+
+	// 810001（高负载）业务码优先于 401 状态码兜底，避免被误判成 session_dead 去刷 token。
+	if IsHighLoadBizCode(bizCode) {
+		return &UpstreamError{
+			HTTPStatus: http.StatusTooManyRequests,
+			BizCode:    bizCode,
+			Kind:       ErrorKindSoftRate,
+			Message:    msg,
+			RetryAfter: retryAfter,
 		}
 	}
 
