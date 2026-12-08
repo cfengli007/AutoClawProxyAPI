@@ -510,6 +510,7 @@ footer{
         <button data-tab="checkin" onclick="switchTab('checkin')">[5] 签到与任务</button>
         <button data-tab="models" onclick="switchTab('models')">[6] 模型路由</button>
         <button data-tab="settings" onclick="switchTab('settings')">[7] 设置与日志</button>
+        <button data-tab="heal" onclick="switchTab('heal')">[8] 调度与自愈</button>
         <span class="spacer"></span>
         <button onclick="refreshAll()">↻ 刷新全部</button>
       </div>
@@ -977,6 +978,73 @@ footer{
             </div>
           </div>
           <div class="log-box" id="logBox"><div class="dim">正在拉取运行日志…</div></div>
+        </div>
+      </section>
+
+      <!-- 8. 调度与自愈 -->
+      <section id="tab-heal" class="panel-section">
+        <div class="box">
+          <div class="box-title">
+            <span>自愈调度设置</span>
+            <div class="toolbar" style="margin-bottom:0">
+              <button class="btn primary" onclick="saveHealConfig()">保存设置</button>
+              <button class="btn warn" onclick="runHealNow()">⚡ 立即执行一轮自愈</button>
+            </div>
+          </div>
+          <div class="dim" style="margin-bottom:10px">
+            完整自愈按「每 N 次代理测活」触发（1 次测活约 1 分钟）。流程：批量拉余额+可达判定 → 阈值判定 → 三轮换节点（三振机会）→ 猛药清空绑定全池重分 → 额度探测（glm-5.4 / glm-5.3）→ 写效果报告。额度标签撞 810000 当天出局、北京零点全量重置，探测成功可提前恢复。
+          </div>
+          <div class="form-grid">
+            <div class="field">
+              <label>触发间隔（每 N 次测活，N≥5，10 ≈ 10 分钟一轮）</label>
+              <input type="number" id="healProbeEveryN" min="5" placeholder="10">
+            </div>
+            <div class="field">
+              <label>换节点阈值（不可达价值分占比 ≥ % 才进换节点轮次）</label>
+              <input type="number" id="healRatioThreshold" min="1" max="100" step="0.1" placeholder="20">
+            </div>
+            <div class="field">
+              <label>额度探测模型（逗号分隔）</label>
+              <input type="text" id="healProbeModels" placeholder="glm-5.4, glm-5.3">
+            </div>
+            <div class="field">
+              <label>额度探测并发</label>
+              <input type="number" id="healProbeConcurrency" min="1" max="16" placeholder="2">
+            </div>
+          </div>
+        </div>
+
+        <div class="box">
+          <div class="box-title">
+            <span>最近一轮自愈效果</span>
+            <div class="toolbar" style="margin-bottom:0">
+              <span id="healRunningHint" class="dim"></span>
+              <button class="btn sm" onclick="loadHealPanel()">↻ 刷新</button>
+            </div>
+          </div>
+          <div id="healReportWrap" class="dim">尚未执行过自愈（等待自动触发或手动执行）</div>
+        </div>
+
+        <div class="box table-wrap">
+          <div class="box-title">
+            <span>账号标签表（quota / 可达 / 失败台账）</span>
+            <button class="btn sm" onclick="loadHealPanel()">↻ 刷新</button>
+          </div>
+          <table class="data">
+            <thead>
+              <tr>
+                <th>账号</th>
+                <th>额度标签（none = 当天出局）</th>
+                <th>可达</th>
+                <th>失败台账</th>
+                <th>更新时间</th>
+                <th>操作</th>
+              </tr>
+            </thead>
+            <tbody id="healTagsTbody">
+              <tr><td colspan="6" class="dim">加载中…</td></tr>
+            </tbody>
+          </table>
         </div>
       </section>
 
@@ -1560,6 +1628,142 @@ async function changePanelPassword(){
   } catch(e){ toast(e.message, true); }
 }
 
+/* ====== 调度与自愈 [8] ====== */
+async function loadHealPanel(){
+  try{
+    const d = await apiFetch('/api/admin/heal/report');
+    const cfg = d.config || {};
+    document.getElementById('healProbeEveryN').value = cfg.probe_every_n ?? 10;
+    document.getElementById('healRatioThreshold').value = cfg.ratio_threshold_percent ?? 20;
+    document.getElementById('healProbeModels').value = (cfg.probe_models || []).join(', ');
+    document.getElementById('healProbeConcurrency').value = cfg.probe_concurrency ?? 2;
+    document.getElementById('healRunningHint').textContent = d.running ? '⏳ 自愈执行中…' : '';
+
+    renderHealReport(d.report);
+    renderHealTags(d.tags || {});
+  } catch(e){
+    if (!String(e.message).includes('登录')) toast('加载自愈面板失败: ' + e.message, true);
+  }
+}
+
+function renderHealReport(rep){
+  const wrap = document.getElementById('healReportWrap');
+  if (!rep){ wrap.innerHTML = '<span class="dim">尚未执行过自愈（等待自动触发或手动执行）</span>'; return; }
+  const ratio = v => v == null ? '—' : `${(v*1).toFixed(1)}%`;
+  const ratioDelta = (() => {
+    const before = rep.ratio_before, after = rep.ratio_after;
+    if (before == null || after == null) return '';
+    const diff = after - before;
+    const cls = diff <= 0 ? 'ok' : 'err';
+    return ` <span class="${cls}">(${diff > 0 ? '+' : ''}${diff.toFixed(1)}%)</span>`;
+  })();
+  const listOrDash = arr => (arr && arr.length) ? arr.map(x => `<span class="badge">${esc(x)}</span>`).join(' ') : '<span class="dim">—</span>';
+  const notes = (rep.notes && rep.notes.length) ? `<div class="dim" style="margin-top:8px">${rep.notes.map(n => '· ' + esc(n)).join('<br>')}</div>` : '';
+  wrap.innerHTML = `
+    <div class="form-grid" style="margin-bottom:10px">
+      <div class="field"><label>开始时间</label><div>${rep.started_at ? new Date(rep.started_at).toLocaleString('zh-CN') : '—'}</div></div>
+      <div class="field"><label>耗时</label><div>${rep.duration_ms ? (rep.duration_ms/1000).toFixed(1) + ' 秒' : '—'}</div></div>
+      <div class="field"><label>参与账号</label><div>${rep.total_accounts ?? '—'}（0 积分跳过 ${rep.zero_balance_skips ?? 0}）</div></div>
+      <div class="field"><label>不可达价值分占比</label><div>${ratio(rep.ratio_before)} → <b>${ratio(rep.ratio_after)}</b>${ratioDelta}</div></div>
+      <div class="field"><label>轮次 1 / 轮次 2 修复</label><div>${rep.round1_fixed ?? 0} / ${rep.round2_fixed ?? 0}</div></div>
+      <div class="field"><label>额度探测</label><div>探 ${rep.quota_probed ?? 0} · 撞 none ${rep.quota_none_hits ?? 0} · 恢复 ${rep.quota_restored ?? 0}</div></div>
+      <div class="field"><label>三振剔除（不再找节点）</label><div>${listOrDash(rep.three_striked)}</div></div>
+      <div class="field"><label>探测恢复</label><div>${listOrDash(rep.recovered)}</div></div>
+    </div>
+    ${rep.skipped_stages ? `<div class="warn" style="margin-bottom:6px">跳过阶段：${esc(rep.skipped_stages)}</div>` : ''}
+    ${notes}`;
+}
+
+function renderHealTags(tags){
+  const tbody = document.getElementById('healTagsTbody');
+  const ids = Object.keys(tags);
+  if (!ids.length){ tbody.innerHTML = '<tr><td colspan="6" class="dim">暂无标签记录（quota / 失败台账出现后自动落盘）</td></tr>'; return; }
+  const labelOf = id => {
+    const a = (cachedAccounts || []).find(x => x.id === id);
+    return a ? a.label : id;
+  };
+  // 排序：有问题的排前面（有 none 标签 / 不可达 / 有失败台账）
+  const score = id => {
+    const t = tags[id] || {};
+    const noneCnt = Object.values(t.quota || {}).filter(v => v === 'none').length;
+    return (t.reachable === false ? 4 : 0) + noneCnt * 2 + (t.fail_streak > 0 ? 1 : 0);
+  };
+  ids.sort((a, b) => score(b) - score(a));
+  tbody.innerHTML = ids.map(id => {
+    const t = tags[id] || {};
+    const quotaEntries = Object.entries(t.quota || {});
+    const quotaHtml = quotaEntries.length
+      ? quotaEntries.map(([model, v]) => v === 'none'
+          ? `<span class="badge global" title="${esc(model)}">✕ ${esc(model)}</span>`
+          : `<span class="badge cn" title="${esc(model)}">✓ ${esc(model)}</span>`).join(' ')
+      : '<span class="dim">全部 has</span>';
+    const reachHtml = t.reachable === false
+      ? '<span class="st-dead">✕ 不可达</span>'
+      : '<span class="st-online">● 可达</span>';
+    const failHtml = t.fail_streak > 0 ? `<span class="warn">${t.fail_streak}</span>` : '<span class="dim">0</span>';
+    const upd = t.updated_at ? new Date(t.updated_at).toLocaleString('zh-CN') : '—';
+    return `<tr>
+      <td><div class="hl">${esc(labelOf(id))}</div><div class="dim" style="font-size:11px">${esc(id)}</div></td>
+      <td>${quotaHtml}</td>
+      <td>${reachHtml}</td>
+      <td>${failHtml}</td>
+      <td class="dim" style="font-size:11px">${upd}</td>
+      <td>
+        <div style="display:flex;gap:4px;flex-wrap:wrap">
+          <button class="btn sm" onclick="setHealTag('${esc(id)}', {reachable:true})">恢复可达</button>
+          <button class="btn sm" onclick="resetQuotaTags('${esc(id)}')">额度全回 has</button>
+          <button class="btn sm danger" onclick="setHealTag('${esc(id)}', {reachable:false})">标不可达</button>
+        </div>
+      </td>
+    </tr>`;
+  }).join('');
+}
+
+async function saveHealConfig(){
+  const payload = {
+    probe_every_n: parseInt(document.getElementById('healProbeEveryN').value, 10) || 10,
+    ratio_threshold_percent: parseFloat(document.getElementById('healRatioThreshold').value) || 20,
+    probe_models: document.getElementById('healProbeModels').value.split(',').map(s => s.trim()).filter(Boolean),
+    probe_concurrency: parseInt(document.getElementById('healProbeConcurrency').value, 10) || 2,
+  };
+  try{
+    await apiFetch('/api/admin/heal/config', { method:'PUT', body:JSON.stringify(payload) });
+    toast('自愈设置已保存并热生效');
+    loadHealPanel();
+  } catch(e){ toast('保存失败: ' + e.message, true); }
+}
+
+async function runHealNow(){
+  try{
+    const res = await apiFetch('/api/admin/heal/run', { method:'POST' });
+    toast(res.message || '自愈已触发');
+    document.getElementById('healRunningHint').textContent = '⏳ 自愈执行中…';
+    setTimeout(loadHealPanel, 8000);
+  } catch(e){ toast(e.message, true); }
+}
+
+async function setHealTag(id, body){
+  try{
+    await apiFetch(`/api/admin/accounts/${encodeURIComponent(id)}/tags`, { method:'PUT', body:JSON.stringify(body) });
+    toast('标签已更新');
+    loadHealPanel();
+  } catch(e){ toast(e.message, true); }
+}
+
+async function resetQuotaTags(id){
+  try{
+    const d = await apiFetch('/api/admin/heal/report');
+    const t = (d.tags || {})[id] || {};
+    const models = Object.keys(t.quota || {});
+    if (!models.length){ toast('该账号没有 quota 标签'); return; }
+    for (const model of models){
+      await apiFetch(`/api/admin/accounts/${encodeURIComponent(id)}/tags`, { method:'PUT', body:JSON.stringify({ model, quota:'has' }) });
+    }
+    toast(`已将 ${models.length} 个模型额度标签恢复为 has`);
+    loadHealPanel();
+  } catch(e){ toast(e.message, true); }
+}
+
 function switchTab(tab){
   document.querySelectorAll('.nav button[data-tab]').forEach(b => b.classList.toggle('active', b.dataset.tab === tab));
   document.querySelectorAll('.panel-section').forEach(s => s.classList.toggle('active', s.id === 'tab-' + tab));
@@ -1571,6 +1775,7 @@ function switchTab(tab){
   if (tab === 'checkin') loadCheckinHistory();
   if (tab === 'models') loadModels();
   if (tab === 'settings') { loadSettings(); loadLogs(); }
+  if (tab === 'heal') loadHealPanel();
 }
 
 function formatExpiry(ts){

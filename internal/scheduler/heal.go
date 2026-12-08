@@ -96,6 +96,36 @@ func (h *Healer) LastReport() *HealReport {
 	return h.last
 }
 
+// Config 返回当前自愈运行参数（供 UI 展示）。
+func (h *Healer) Config() HealConfig {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return h.cfg
+}
+
+// SetConfig 热更新自愈运行参数（UI 保存设置后调用）。
+func (h *Healer) SetConfig(cfg HealConfig) {
+	if cfg.ProbeEveryN < 5 {
+		cfg.ProbeEveryN = 5
+	}
+	if cfg.ProbeConcurrency < 1 {
+		cfg.ProbeConcurrency = 2
+	}
+	if len(cfg.ProbeModels) == 0 {
+		cfg.ProbeModels = DefaultHealConfig().ProbeModels
+	}
+	h.mu.Lock()
+	h.cfg = cfg
+	h.mu.Unlock()
+}
+
+// Running 返回自愈是否正在执行。
+func (h *Healer) Running() bool {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return h.running
+}
+
 // TriggerByProbe 由测活完成回调触发；每 N 轮跑一次完整自愈。
 func (h *Healer) TriggerByProbe(ctx context.Context, gen int64) {
 	if gen <= 0 || int(gen)%h.cfg.ProbeEveryN != 0 {

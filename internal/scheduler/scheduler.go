@@ -75,12 +75,30 @@ func New(cfgMgr *config.Manager, pool *accounts.Pool, router *accounts.Router, p
 		refreshBackoff: make(map[string]refreshBackoffState),
 		checkinStagger: defaultCheckinStagger,
 	}
-	e.healer = NewHealer(DefaultHealConfig(), pool, proxyMgr, logger)
+	e.healer = NewHealer(healConfigFromSettings(cfgMgr.Get().Heal), pool, proxyMgr, logger)
 	e.healer.SetBalanceRefresher(func(ctx context.Context, id string) (float64, error) {
 		return e.RefreshAccountBalanceWithTrigger(ctx, id, "heal")
 	})
 	e.loadHistory()
 	return e
+}
+
+// healConfigFromSettings 把持久化配置映射为自愈运行参数（缺省走默认值）。
+func healConfigFromSettings(s config.HealSettings) HealConfig {
+	cfg := DefaultHealConfig()
+	if s.ProbeEveryN >= 5 {
+		cfg.ProbeEveryN = s.ProbeEveryN
+	}
+	if s.RatioThresholdPercent > 0 && s.RatioThresholdPercent <= 100 {
+		cfg.RatioThresholdPercent = s.RatioThresholdPercent
+	}
+	if len(s.ProbeModels) > 0 {
+		cfg.ProbeModels = s.ProbeModels
+	}
+	if s.ProbeConcurrency >= 1 {
+		cfg.ProbeConcurrency = s.ProbeConcurrency
+	}
+	return cfg
 }
 
 // Healer 返回后台自愈器（供手动触发与 UI 查询）。

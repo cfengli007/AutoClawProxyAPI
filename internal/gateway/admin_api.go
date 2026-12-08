@@ -13,6 +13,7 @@ import (
 	"autoclaw2api/internal/config"
 	"autoclaw2api/internal/protocol"
 	"autoclaw2api/internal/proxypool"
+	"autoclaw2api/internal/scheduler"
 )
 
 func (s *Server) handleAdminOverview(w http.ResponseWriter, _ *http.Request) {
@@ -964,18 +965,87 @@ func (s *Server) handleAdminClearLogs(w http.ResponseWriter, _ *http.Request) {
 // handleAdminHealReport 返回最近一轮自愈效果报告与当前账号标签快照。
 func (s *Server) handleAdminHealReport(w http.ResponseWriter, _ *http.Request) {
 	var report any
+	cfg := map[string]any{
+		"probe_every_n":           10,
+		"ratio_threshold_percent": 20,
+		"probe_models":            []string{"glm-5.4", "glm-5.3"},
+		"probe_concurrency":       2,
+	}
+	running := false
 	if s.scheduler != nil && s.scheduler.Healer() != nil {
-		report = s.scheduler.Healer().LastReport()
+		h := s.scheduler.Healer()
+		report = h.LastReport()
+		running = h.Running()
+		hc := h.Config()
+		cfg = map[string]any{
+			"probe_every_n":           hc.ProbeEveryN,
+			"ratio_threshold_percent": hc.RatioThresholdPercent,
+			"probe_models":            hc.ProbeModels,
+			"probe_concurrency":       hc.ProbeConcurrency,
+		}
 	}
 	writeJSON(w, http.StatusOK, map[string]any{
-		"report": report,
-		"tags":   s.pool.Tags().Snapshot(),
-		"config": map[string]any{
-			"probe_every_n": 10,
-			"ratio_threshold_percent": 20,
-			"probe_models":  []string{"glm-5.4", "glm-5.3"},
-		},
+		"report":  report,
+		"tags":    s.pool.Tags().Snapshot(),
+		"config":  cfg,
+		"running": running,
 	})
+}
+
+// handleAdminHealConfig 保存自愈参数（持久化到 config.json 并热更新自愈器）。
+func (s *Server) handleAdminHealConfig(w http.ResponseWriter, r *http.Request) {
+	var body struct {
+		ProbeEveryN           *int      `json:"probe_every_n"`
+		RatioThresholdPercent *float64  `json:"ratio_threshold_percent"`
+		ProbeModels           []string  `json:"probe_models"`
+		ProbeConcurrency      *int      `json:"probe_concurrency"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]any{"error": err.Error()})
+		return
+	}
+	updated, err := s.cfgMgr.Update(func(c *config.Config) error {
+		if body.ProbeEveryN != nil {
+			c.Heal.ProbeEveryN = *body.ProbeEveryN
+		}
+		if body.RatioThresholdPercent != nil {
+			c.Heal.RatioThresholdPercent = *body.RatioThresholdPercent
+		}
+		if len(body.ProbeModels) > 0 {
+			c.Heal.ProbeModels = body.ProbeModels
+		}
+		if body.ProbeConcurrency != nil {
+			c.Heal.ProbeConcurrency = *body.ProbeConcurrency
+		}
+		c.Normalize()
+		return nil
+	})
+	if err != nil {
+		writeJSON(w, http.StatusInternalServerError, map[string]any{"error": err.Error()})
+		return
+	}
+	if s.scheduler != nil && s.scheduler.Healer() != nil {
+		s.scheduler.Healer().SetConfig(schedulerHealConfig(updated.Heal))
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "config": updated.Heal})
+}
+
+// schedulerHealConfig 把持久化配置映射为自愈器运行参数。
+func schedulerHealConfig(s config.HealSettings) scheduler.HealConfig {
+	cfg := scheduler.DefaultHealConfig()
+	if s.ProbeEveryN >= 5 {
+		cfg.ProbeEveryN = s.ProbeEveryN
+	}
+	if s.RatioThresholdPercent > 0 && s.RatioThresholdPercent <= 100 {
+		cfg.RatioThresholdPercent = s.RatioThresholdPercent
+	}
+	if len(s.ProbeModels) > 0 {
+		cfg.ProbeModels = s.ProbeModels
+	}
+	if s.ProbeConcurrency >= 1 {
+		cfg.ProbeConcurrency = s.ProbeConcurrency
+	}
+	return cfg
 }
 
 // handleAdminHealRun 手动触发一轮完整自愈（内部先 ProbeAll）。
@@ -984,7 +1054,9 @@ func (s *Server) handleAdminHealRun(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusServiceUnavailable, map[string]any{"error": "healer not ready"})
 		return
 	}
-	go s.scheduler.Healer().Run(r.Context())
+	// 请求返回后 ctx 会被取消，自愈须脱离请求生命周期独立运行。
+	healCtx := context.WithoutCancel(r.Context())
+	go s.scheduler.Healer().Run(healCtx)
 	writeJSON(w, http.StatusAccepted, map[string]any{"ok": true, "message": "自愈已触发，稍后查看报告"})
 }
 

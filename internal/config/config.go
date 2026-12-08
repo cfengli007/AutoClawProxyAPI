@@ -102,6 +102,19 @@ type Config struct {
 	Retry     RetryConfig    `json:"retry"`
 	Checkin   CheckinConfig  `json:"checkin"`
 	Routing   RoutingConfig  `json:"routing"`
+	Heal      HealSettings   `json:"heal"`
+}
+
+// HealSettings 定义后台自愈（调度与自愈面板）的可调参数。
+type HealSettings struct {
+	// ProbeEveryN 每 N 次代理测活触发一轮完整自愈（1 次测活约 1 分钟）。
+	ProbeEveryN int `json:"probe_every_n"`
+	// RatioThresholdPercent 不可达账号价值分占比阈值（%），低于则跳过换节点轮次。
+	RatioThresholdPercent float64 `json:"ratio_threshold_percent"`
+	// ProbeModels 额度主动探测的模型列表（glm-5.4 / glm-5.3）。
+	ProbeModels []string `json:"probe_models"`
+	// ProbeConcurrency 阶段 8 额度探测并发数。
+	ProbeConcurrency int `json:"probe_concurrency"`
 }
 
 // ProxyConfig 保留用于兼容迁移旧版静态代理配置，运行期统一由代理池管理。
@@ -162,6 +175,12 @@ func Default() Config {
 			PrefixMode:     "both",
 			DisabledModels: []string{},
 			Aliases:        map[string][]string{},
+		},
+		Heal: HealSettings{
+			ProbeEveryN:           10,
+			RatioThresholdPercent: 20,
+			ProbeModels:           []string{"glm-5.4", "glm-5.3"},
+			ProbeConcurrency:      2,
 		},
 	}
 }
@@ -241,6 +260,19 @@ func (c *Config) Normalize() {
 	}
 
 	c.Checkin.Time = NormalizeClockTime(c.Checkin.Time, def.Checkin.Time)
+
+	if c.Heal.ProbeEveryN < 5 {
+		c.Heal.ProbeEveryN = def.Heal.ProbeEveryN
+	}
+	if c.Heal.RatioThresholdPercent <= 0 || c.Heal.RatioThresholdPercent > 100 {
+		c.Heal.RatioThresholdPercent = def.Heal.RatioThresholdPercent
+	}
+	if c.Heal.ProbeConcurrency < 1 {
+		c.Heal.ProbeConcurrency = def.Heal.ProbeConcurrency
+	}
+	if len(c.Heal.ProbeModels) == 0 {
+		c.Heal.ProbeModels = def.Heal.ProbeModels
+	}
 
 	switch strings.ToLower(strings.TrimSpace(c.Routing.PrefixMode)) {
 	case "bare", "prefixed", "both":
@@ -406,6 +438,7 @@ func decodeConfigFlexible(raw []byte, dst *Config) error {
 		Upstream  UpstreamConfig    `json:"upstream"`
 		Retry     RetryConfig       `json:"retry"`
 		Checkin   CheckinConfig     `json:"checkin"`
+		Heal      HealSettings      `json:"heal"`
 		Routing   *routingWire      `json:"routing"`
 	}
 	wire := configWire{
@@ -418,6 +451,7 @@ func decodeConfigFlexible(raw []byte, dst *Config) error {
 		Upstream:  dst.Upstream,
 		Retry:     dst.Retry,
 		Checkin:   dst.Checkin,
+		Heal:      dst.Heal,
 	}
 	if err := json.Unmarshal(raw, &wire); err != nil {
 		return err
@@ -431,6 +465,7 @@ func decodeConfigFlexible(raw []byte, dst *Config) error {
 	dst.Upstream = wire.Upstream
 	dst.Retry = wire.Retry
 	dst.Checkin = wire.Checkin
+	dst.Heal = wire.Heal
 
 	if wire.APIKeys != nil {
 		parsedKeys := make([]APIKeyItem, 0, len(wire.APIKeys))
