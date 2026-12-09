@@ -81,9 +81,7 @@ func New(cfgMgr *config.Manager, pool *accounts.Pool, router *accounts.Router, p
 	})
 	// 网络失败（EOF/timeout 等）自动换节点：隐式固定轮转，不再死磕同一出口
 	pool.SetNodeRotator(func(id string) {
-		if name, ok := proxyMgr.RotateAccountNode(id); ok && logger != nil {
-			logger.Info("Scheduler", "账号 %s 网络失败，已自动换节点 → %s", id, name)
-		}
+		proxyMgr.RotateAccountNode(id)
 	})
 	e.loadHistory()
 	return e

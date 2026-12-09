@@ -407,8 +407,8 @@ func (p *Pool) eligibleLocked(acc *Account, model string, now time.Time) bool {
 	if acc.BalanceKnown && acc.Balance <= 0 {
 		return false
 	}
-	// quota 标签：none = 当天该模型出局
-	if p.tags.Quota(acc.ID, model) == QuotaNone {
+	// quota 标签：none = 当天该模型出局（按模型族判定：zai_glm-5.4 与 glm-5.4 互通）
+	if p.tags.QuotaFamilyNone(acc.ID, model) {
 		return false
 	}
 	// 三振剔除（Reachable=false）
@@ -659,7 +659,7 @@ func (p *Pool) ModelQuotaCooldown(model string) (time.Duration, bool) {
 			continue
 		}
 		total++
-		if p.tags.Quota(acc.ID, key) == QuotaNone {
+		if p.tags.QuotaFamilyNone(acc.ID, key) {
 			none++
 		}
 	}
