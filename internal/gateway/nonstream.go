@@ -293,9 +293,9 @@ func mergeToolCallFragment(existing []map[string]any, index int, id, callType, n
 
 // executeChatNonStreamViaStream 是 executeChatWithFailover 的新主路径：
 // 非流式请求内部改走流式再聚合。返回的账号已由流式路径上报成功。
-func (s *Server) executeChatNonStreamViaStream(ctx context.Context, requestedModel string, chatBody []byte, stickyKey string) ([]byte, *accounts.Account, int, error) {
+func (s *Server) executeChatNonStreamViaStream(ctx context.Context, clientAddr, requestedModel string, chatBody []byte, stickyKey string) ([]byte, *accounts.Account, int, error) {
 	streamBody := toStreamChatBody(chatBody)
-	resp, acc, err := s.executeChatStreamWithFailover(ctx, requestedModel, streamBody, stickyKey)
+	resp, acc, err := s.executeChatStreamWithFailover(ctx, clientAddr, requestedModel, streamBody, stickyKey)
 	if err != nil {
 		return nil, nil, 0, err
 	}

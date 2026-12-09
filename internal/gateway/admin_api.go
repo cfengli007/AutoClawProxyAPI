@@ -968,7 +968,7 @@ func (s *Server) handleAdminHealReport(w http.ResponseWriter, _ *http.Request) {
 	cfg := map[string]any{
 		"probe_every_n":           10,
 		"ratio_threshold_percent": 20,
-		"probe_models":            []string{"glm-5.4", "glm-5.3"},
+		"probe_models":            []string{"zai_glm-5.4", "zaicoding_glm-5.3"},
 		"probe_concurrency":       2,
 	}
 	running := false
@@ -1084,4 +1084,11 @@ func (s *Server) handleAdminSetTag(w http.ResponseWriter, r *http.Request) {
 		tags.SetQuota(id, body.Model, q)
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"ok": true})
+}
+
+// handleAdminAllocations 返回请求级账号分配明细（IP:端口→模型→权重→账号（积分））。
+func (s *Server) handleAdminAllocations(w http.ResponseWriter, _ *http.Request) {
+	writeJSON(w, http.StatusOK, map[string]any{
+		"items": s.allocs.list(),
+	})
 }

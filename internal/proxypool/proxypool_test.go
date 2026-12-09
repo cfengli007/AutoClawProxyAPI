@@ -163,8 +163,13 @@ func TestManagerBindingsPriorityGuardAndTransportEviction(t *testing.T) {
 	if mgr.HasCachedTransport(nodeB) {
 		t.Fatalf("停用节点后应立即关闭并清除旧连接池")
 	}
-	if _, err := mgr.ClientForAccount("acc-g1", "global", 5*time.Second); err == nil {
-		t.Fatalf("绑定已停用固定节点时应返回明确错误")
+	// 2026-12-10 用户裁定：固定节点不可用不再硬报错（拉余额/EOF 全卡死），
+	// 回落到代理池隐式固定自动分配（自动换节点）
+	if _, err := mgr.ClientForAccount("acc-g1", "global", 5*time.Second); err != nil {
+		t.Fatalf("绑定已停用固定节点时应回落池分配而非报错: %v", err)
+	}
+	if !mgr.HasCachedTransport(nodeA) {
+		t.Fatalf("停用固定节点后应回落到池内健康节点 nodeA")
 	}
 
 	// 解绑后可正常删除

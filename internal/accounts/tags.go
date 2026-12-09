@@ -165,6 +165,102 @@ func (t *TagStore) SetQuota(id, model string, q QuotaTag) {
 	_ = t.saveLocked()
 }
 
+// SameModelFamily 判断两个模型键是否属于同一模型族（额度互通）。
+// 生产键常带渠道前缀（zai_glm-5.4 / zaicoding_glm-5.3），与裸名
+// （glm-5.4）按分隔符锚定的后缀匹配归为同族；glm-5.3 与 glm-5.3-flash 不同族。
+func SameModelFamily(k, p string) bool {
+	k = normalizeQuotaModel(k)
+	p = normalizeQuotaModel(p)
+	if k == "" || p == "" {
+		return false
+	}
+	if k == p {
+		return true
+	}
+	longer, shorter := k, p
+	if len(p) > len(k) {
+		longer, shorter = p, k
+	}
+	return strings.HasSuffix(longer, "_"+shorter) ||
+		strings.HasSuffix(longer, ":"+shorter) ||
+		strings.HasSuffix(longer, "-"+shorter)
+}
+
+// SetQuotaFamily 按模型族打/解除额度标签：精确键 + 该账号已有键中的同族键
+// 一并生效（探测 glm-5.4 能恢复 zai_glm-5.4 的 none 标签）。
+// q=Has 时返回被清除的 none 键数（探测恢复计数）；q=None 时返回被标记的键数。
+func (t *TagStore) SetQuotaFamily(id, model string, q QuotaTag) int {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	tag := t.getLocked(id)
+	key := normalizeQuotaModel(model)
+	if key == "" {
+		return 0
+	}
+	affected := 0
+	if q == QuotaHas {
+		for k := range tag.Quota {
+			if tag.Quota[k] == QuotaNone && SameModelFamily(k, key) {
+				delete(tag.Quota, k)
+				affected++
+			}
+		}
+	} else {
+		for k := range tag.Quota {
+			if SameModelFamily(k, key) {
+				if tag.Quota[k] != QuotaNone {
+					affected++
+				}
+				tag.Quota[k] = QuotaNone
+			}
+		}
+		if tag.Quota[key] != QuotaNone {
+			if _, exists := tag.Quota[key]; !exists {
+				affected++
+			}
+		}
+		tag.Quota[key] = QuotaNone
+	}
+	tag.UpdatedAt = time.Now()
+	_ = t.saveLocked()
+	return affected
+}
+
+// QuotaFamilyNone 判断该账号在指定模型族上是否已被标 none（含同族键）。
+func (t *TagStore) QuotaFamilyNone(id, model string) bool {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	tag, ok := t.tags[id]
+	if !ok {
+		return false
+	}
+	key := normalizeQuotaModel(model)
+	for k, v := range tag.Quota {
+		if v == QuotaNone && SameModelFamily(k, key) {
+			return true
+		}
+	}
+	return false
+}
+
+// KnownQuotaKeys 返回全部账号出现过的额度键（用于探测模型名的生产名发现）。
+func (t *TagStore) KnownQuotaKeys() []string {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	seen := make(map[string]struct{})
+	for _, tag := range t.tags {
+		for k := range tag.Quota {
+			seen[k] = struct{}{}
+		}
+	}
+	out := make([]string, 0, len(seen))
+	for k := range seen {
+		out = append(out, k)
+	}
+	sort.Strings(out)
+	return out
+}
+
 // Reachable 返回账号可达标记（false = 三振剔除）。
 func (t *TagStore) Reachable(id string) bool {
 	t.mu.Lock()
@@ -265,6 +361,22 @@ func (t *TagStore) QuotaNoneModels(id string) []string {
 		if q == QuotaNone {
 			out = append(out, m)
 		}
+	}
+	sort.Strings(out)
+	return out
+}
+
+// AccountQuotaKeys 返回该账号出现过的全部额度键（含 has/none）。
+func (t *TagStore) AccountQuotaKeys(id string) []string {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	tag, ok := t.tags[id]
+	if !ok {
+		return nil
+	}
+	out := make([]string, 0, len(tag.Quota))
+	for m := range tag.Quota {
+		out = append(out, m)
 	}
 	sort.Strings(out)
 	return out

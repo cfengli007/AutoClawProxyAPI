@@ -79,6 +79,12 @@ func New(cfgMgr *config.Manager, pool *accounts.Pool, router *accounts.Router, p
 	e.healer.SetBalanceRefresher(func(ctx context.Context, id string) (float64, error) {
 		return e.RefreshAccountBalanceWithTrigger(ctx, id, "heal")
 	})
+	// 网络失败（EOF/timeout 等）自动换节点：隐式固定轮转，不再死磕同一出口
+	pool.SetNodeRotator(func(id string) {
+		if name, ok := proxyMgr.RotateAccountNode(id); ok && logger != nil {
+			logger.Info("Scheduler", "账号 %s 网络失败，已自动换节点 → %s", id, name)
+		}
+	})
 	e.loadHistory()
 	return e
 }
@@ -407,6 +413,8 @@ func (e *Engine) RefreshAccountBalanceWithTrigger(ctx context.Context, id, trigg
 	baseURL := e.baseURLFor(acc.Cred.Region)
 	client, errClient := e.proxyMgr.ClientForAccount(acc.ID, string(acc.Cred.Region), 20*time.Second)
 	if errClient != nil {
+		// 拉余额出口不可用 → 自动换节点（用户裁定：拉余额失败也要自动切换）
+		e.proxyMgr.RotateAccountNode(id)
 		return 0, fmt.Errorf("代理出口解析失败: %w", errClient)
 	}
 
@@ -415,6 +423,8 @@ func (e *Engine) RefreshAccountBalanceWithTrigger(ctx context.Context, id, trigg
 		var uerr *protocol.UpstreamError
 		if errors.As(err, &uerr) {
 			e.pool.ReportError(id, uerr)
+		} else if protocol.IsNetworkError(err) {
+			e.proxyMgr.RotateAccountNode(id)
 		}
 		return 0, err
 	}

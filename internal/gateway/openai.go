@@ -64,7 +64,7 @@ func (s *Server) handleChatCompletions(w http.ResponseWriter, r *http.Request) {
 	stickyKey := deriveStickySessionKey(meta.Model, rawBody, rawBody)
 
 	if meta.Stream {
-		resp, usedAcc, err := s.executeChatStreamWithFailover(r.Context(), meta.Model, rawBody, stickyKey)
+		resp, usedAcc, err := s.executeChatStreamWithFailover(r.Context(), r.RemoteAddr, meta.Model, rawBody, stickyKey)
 		if err != nil {
 			writeOpenAIUpstreamError(w, err)
 			return
@@ -76,7 +76,7 @@ func (s *Server) handleChatCompletions(w http.ResponseWriter, r *http.Request) {
 
 	w.Header().Set("Content-Type", "application/json; charset=utf-8")
 	hb := startJSONHeartbeat(w)
-	payload, _, err := s.executeChatWithFailover(r.Context(), meta.Model, rawBody, stickyKey)
+	payload, _, err := s.executeChatWithFailover(r.Context(), r.RemoteAddr, meta.Model, rawBody, stickyKey)
 	hb.Stop()
 	if err != nil {
 		writeOpenAIUpstreamError(w, err)
@@ -107,7 +107,7 @@ func (s *Server) handleResponses(w http.ResponseWriter, r *http.Request) {
 	stickyKey := deriveStickySessionKey(model, rawBody, chatBody)
 
 	if stream {
-		resp, _, err := s.executeChatStreamWithFailover(r.Context(), model, chatBody, stickyKey)
+		resp, _, err := s.executeChatStreamWithFailover(r.Context(), r.RemoteAddr, model, chatBody, stickyKey)
 		if err != nil {
 			writeOpenAIUpstreamError(w, err)
 			return
@@ -144,7 +144,7 @@ func (s *Server) handleResponses(w http.ResponseWriter, r *http.Request) {
 
 	w.Header().Set("Content-Type", "application/json; charset=utf-8")
 	hb := startJSONHeartbeat(w)
-	payload, _, err := s.executeChatWithFailover(r.Context(), model, chatBody, stickyKey)
+	payload, _, err := s.executeChatWithFailover(r.Context(), r.RemoteAddr, model, chatBody, stickyKey)
 	hb.Stop()
 	if err != nil {
 		writeOpenAIUpstreamError(w, err)
@@ -191,8 +191,8 @@ func (s *Server) streamOpenAIPassthrough(w http.ResponseWriter, body io.Reader, 
 // 仅在两种情况下回退到直接非流式请求：流式聚合收到 0 帧，或流式
 // 请求报客户端类错误（个别模型不支持 stream 参数）。限流/额度/
 // 瞬态错误不回退，避免重复消耗。
-func (s *Server) executeChatWithFailover(ctx context.Context, requestedModel string, chatBody []byte, stickyKey string) ([]byte, *accounts.Account, error) {
-	payload, acc, chunks, err := s.executeChatNonStreamViaStream(ctx, requestedModel, chatBody, stickyKey)
+func (s *Server) executeChatWithFailover(ctx context.Context, clientAddr, requestedModel string, chatBody []byte, stickyKey string) ([]byte, *accounts.Account, error) {
+	payload, acc, chunks, err := s.executeChatNonStreamViaStream(ctx, clientAddr, requestedModel, chatBody, stickyKey)
 	if err == nil {
 		return payload, acc, nil
 	}
@@ -200,14 +200,14 @@ func (s *Server) executeChatWithFailover(ctx context.Context, requestedModel str
 		if s.logger != nil {
 			s.logger.Warn("Gateway", "非流式内部流式聚合未成功（chunks=%d err=%v），回退直接非流式请求", chunks, err)
 		}
-		return s.executeChatDirectWithFailover(ctx, requestedModel, chatBody, stickyKey)
+		return s.executeChatDirectWithFailover(ctx, clientAddr, requestedModel, chatBody, stickyKey)
 	}
 	return nil, nil, err
 }
 
 // executeChatDirectWithFailover 直接向上游发 stream:false 的非流式请求
 // （旧 executeChatWithFailover 的原实现，现仅作内部流式聚合失败时的回退）。
-func (s *Server) executeChatDirectWithFailover(ctx context.Context, requestedModel string, chatBody []byte, stickyKey string) ([]byte, *accounts.Account, error) {
+func (s *Server) executeChatDirectWithFailover(ctx context.Context, clientAddr, requestedModel string, chatBody []byte, stickyKey string) ([]byte, *accounts.Account, error) {
 	targets, err := s.resolveRouteTargets(requestedModel)
 	if err != nil {
 		return nil, nil, err
@@ -231,6 +231,7 @@ func (s *Server) executeChatDirectWithFailover(ctx context.Context, requestedMod
 		baseURL := s.baseURLFor(target.Region)
 		client, errClient := s.proxyMgr.ClientForAccount(acc.ID, string(target.Region), 10*time.Minute)
 		if errClient != nil {
+			s.recordAlloc(clientAddr, requestedModel, attempt+1, acc, target.UpstreamModel, "出口不可用")
 			lastErr = &protocol.UpstreamError{
 				HTTPStatus: http.StatusBadGateway,
 				Kind:       protocol.ErrorKindTransient,
@@ -249,6 +250,7 @@ func (s *Server) executeChatDirectWithFailover(ctx context.Context, requestedMod
 		})
 		if errCall == nil {
 			s.pool.ReportSuccess(acc.ID)
+			s.recordAlloc(clientAddr, requestedModel, attempt+1, acc, target.UpstreamModel, "成功")
 			return respBytes, acc, nil
 		}
 
@@ -256,6 +258,7 @@ func (s *Server) executeChatDirectWithFailover(ctx context.Context, requestedMod
 		var uerr *protocol.UpstreamError
 		if errors.As(errCall, &uerr) {
 			s.pool.ReportErrorForModel(acc.ID, target.UpstreamModel, uerr)
+			s.recordAlloc(clientAddr, requestedModel, attempt+1, acc, target.UpstreamModel, "失败:"+string(uerr.Kind))
 			if s.logger != nil {
 				s.logger.Warn("Gateway", "账号 [%s] (%s) 调用模型 %s 失败 [%s]: %s",
 					acc.Cred.DisplayLabel(), target.Region, target.UpstreamModel, uerr.Kind, uerr.Message)
@@ -272,6 +275,8 @@ func (s *Server) executeChatDirectWithFailover(ctx context.Context, requestedMod
 				}
 				continue
 			}
+		} else {
+			s.recordAlloc(clientAddr, requestedModel, attempt+1, acc, target.UpstreamModel, "失败")
 		}
 		return nil, nil, lastErr
 	}
@@ -279,7 +284,7 @@ func (s *Server) executeChatDirectWithFailover(ctx context.Context, requestedMod
 }
 
 // executeChatStreamWithFailover 执行带短时会话粘性与自动切号故障转移的流式 SSE 请求。
-func (s *Server) executeChatStreamWithFailover(ctx context.Context, requestedModel string, chatBody []byte, stickyKey string) (*http.Response, *accounts.Account, error) {
+func (s *Server) executeChatStreamWithFailover(ctx context.Context, clientAddr, requestedModel string, chatBody []byte, stickyKey string) (*http.Response, *accounts.Account, error) {
 	targets, err := s.resolveRouteTargets(requestedModel)
 	if err != nil {
 		return nil, nil, err
@@ -303,6 +308,7 @@ func (s *Server) executeChatStreamWithFailover(ctx context.Context, requestedMod
 		baseURL := s.baseURLFor(target.Region)
 		client, errClient := s.proxyMgr.ClientForAccount(acc.ID, string(target.Region), 0)
 		if errClient != nil {
+			s.recordAlloc(clientAddr, requestedModel, attempt+1, acc, target.UpstreamModel, "出口不可用")
 			lastErr = &protocol.UpstreamError{
 				HTTPStatus: http.StatusBadGateway,
 				Kind:       protocol.ErrorKindTransient,
@@ -321,6 +327,7 @@ func (s *Server) executeChatStreamWithFailover(ctx context.Context, requestedMod
 		})
 		if errCall == nil {
 			s.pool.ReportSuccess(acc.ID)
+			s.recordAlloc(clientAddr, requestedModel, attempt+1, acc, target.UpstreamModel, "成功")
 			return resp, acc, nil
 		}
 
@@ -328,6 +335,7 @@ func (s *Server) executeChatStreamWithFailover(ctx context.Context, requestedMod
 		var uerr *protocol.UpstreamError
 		if errors.As(errCall, &uerr) {
 			s.pool.ReportErrorForModel(acc.ID, target.UpstreamModel, uerr)
+			s.recordAlloc(clientAddr, requestedModel, attempt+1, acc, target.UpstreamModel, "失败:"+string(uerr.Kind))
 			if s.logger != nil {
 				s.logger.Warn("Gateway", "账号 [%s] (%s) 流式调用模型 %s 失败 [%s]: %s",
 					acc.Cred.DisplayLabel(), target.Region, target.UpstreamModel, uerr.Kind, uerr.Message)
@@ -343,6 +351,8 @@ func (s *Server) executeChatStreamWithFailover(ctx context.Context, requestedMod
 				}
 				continue
 			}
+		} else {
+			s.recordAlloc(clientAddr, requestedModel, attempt+1, acc, target.UpstreamModel, "失败")
 		}
 		return nil, nil, lastErr
 	}

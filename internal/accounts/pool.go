@@ -167,6 +167,15 @@ type Pool struct {
 	balanceUsage     map[string][]BalanceChangeRecord
 	balanceEvents    map[string][]BalanceChangeRecord
 	balanceSeq       int64
+	// onNodeRotate 网络失败（EOF/timeout 等）时通知代理池自动换节点（隐式固定轮转）。
+	onNodeRotate func(accountID string)
+}
+
+// SetNodeRotator 注册网络失败自动换节点回调（由调度器接到 proxypool.Manager）。
+func (p *Pool) SetNodeRotator(fn func(accountID string)) {
+	p.mu.Lock()
+	p.onNodeRotate = fn
+	p.mu.Unlock()
 }
 
 // NewPool 创建多账号池并立刻从凭证目录完成首次扫描加载。
@@ -607,11 +616,15 @@ func (p *Pool) reportError(id, model string, uerr *protocol.UpstreamError) {
 	case protocol.ErrorKindTransient:
 		// 网络类失败（EOF/timeout 等）记入失败台账，入待修队列。
 		// 台账在自愈三振判定前不参与前台过滤。
+		// 同时通知代理池自动换节点（拉余额/EOF 失败不再死磕同一个节点）。
 		if protocol.IsNetworkError(uerr) || uerr.HTTPStatus == 0 {
 			p.tags.AddFail(id)
 			if p.logger != nil {
 				p.logger.Warn("Accounts", "账号 [%s] 网络失败台账=%d: %s",
 					acc.Cred.DisplayLabel(), p.tags.FailStreak(id), uerr.Message)
+			}
+			if p.onNodeRotate != nil {
+				p.onNodeRotate(id)
 			}
 		}
 	}

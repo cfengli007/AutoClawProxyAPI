@@ -165,6 +165,9 @@ type Snapshot struct {
 type diskState struct {
 	Nodes    []Node             `json:"nodes"`
 	Bindings map[string]Binding `json:"bindings"`
-	Regions  map[string]Binding `json:"regions"`
-	Health   HealthConfig       `json:"health"`
+	// PoolAssign 是代理池模式（pool）下的隐式固定分配：账号 ID → 节点 ID。
+	// 一号一代理由它承载，可被自愈换节点轮次重写、失败自动切换，不走手动 fixed 的强钉语义。
+	PoolAssign map[string]string `json:"pool_assign,omitempty"`
+	Regions    map[string]Binding `json:"regions"`
+	Health     HealthConfig       `json:"health"`
 }

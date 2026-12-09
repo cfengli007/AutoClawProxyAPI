@@ -7,7 +7,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"hash/fnv"
 	"io"
 	"net"
 	"net/http"
@@ -76,8 +75,9 @@ func NewManager(dataDir string, legacyProxy config.ProxyConfig, logger *logging.
 		healthWakeCh: make(chan struct{}, 1),
 		probeSlots:   make(chan struct{}, 8),
 		state: diskState{
-			Nodes:    []Node{},
-			Bindings: map[string]Binding{},
+			Nodes:      []Node{},
+			Bindings:   map[string]Binding{},
+			PoolAssign: map[string]string{},
 			Regions: map[string]Binding{
 				"cn":     {Mode: ModeDirect},
 				"global": {Mode: ModeDirect},
@@ -118,6 +118,9 @@ func (m *Manager) loadOrMigrate(legacy config.ProxyConfig) error {
 	}
 	if st.Bindings == nil {
 		st.Bindings = map[string]Binding{}
+	}
+	if st.PoolAssign == nil {
+		st.PoolAssign = map[string]string{}
 	}
 	if st.Regions == nil {
 		st.Regions = map[string]Binding{}
@@ -526,6 +529,12 @@ func (m *Manager) RemoveNodesByLocalPorts(ports []int) (removed, unbound int, er
 			}
 		}
 	}
+	for accID, nid := range m.state.PoolAssign {
+		if _, gone := dropIDs[nid]; gone {
+			delete(m.state.PoolAssign, accID)
+			unbound++
+		}
+	}
 	for reg, b := range m.state.Regions {
 		if b.Mode == ModeFixed {
 			if _, gone := dropIDs[b.ProxyID]; gone {
@@ -575,6 +584,12 @@ func (m *Manager) DeleteNode(id string) error {
 	m.state.Nodes = append(m.state.Nodes[:idx], m.state.Nodes[idx+1:]...)
 	delete(m.health, id)
 	m.evictTransportLocked(id)
+	// 隐式固定分配指向被删节点时清理（下次请求自动重分）
+	for accID, nid := range m.state.PoolAssign {
+		if nid == id {
+			delete(m.state.PoolAssign, accID)
+		}
+	}
 	err := m.saveLocked()
 	m.mu.Unlock()
 	return err
@@ -632,8 +647,16 @@ func (m *Manager) SetAccountBinding(accountID string, b Binding) error {
 func (m *Manager) RemoveAccountBinding(accountID string) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	changed := false
 	if _, ok := m.state.Bindings[accountID]; ok {
 		delete(m.state.Bindings, accountID)
+		changed = true
+	}
+	if _, ok := m.state.PoolAssign[accountID]; ok {
+		delete(m.state.PoolAssign, accountID)
+		changed = true
+	}
+	if changed {
 		_ = m.saveLocked()
 	}
 }
@@ -696,7 +719,24 @@ func (m *Manager) DescribeAccountRoute(accountID, region string) RouteInfo {
 	case ModeDirect:
 		info.Summary = prefix + "直连"
 	case ModePool:
-		info.Summary = prefix + "代理池自动分配"
+		// 隐式固定：展示当前池内分配的节点（一号一代理）
+		if nid, ok := m.state.PoolAssign[accountID]; ok && nid != "" {
+			if node, found := m.findNodeLocked(nid); found {
+				info.NodeID = node.ID
+				info.NodeName = node.Name
+				info.NodeMaskedURL = MaskProxyURL(node.URL)
+				tag := ""
+				if !node.Enabled {
+					tag = "（已停用）"
+				}
+				info.Summary = fmt.Sprintf("%s代理池自动分配（隐式固定）：%s%s", prefix, node.Name, tag)
+			} else {
+				info.NodeID = nid
+				info.Summary = prefix + "代理池自动分配（节点已丢失，待重分）"
+			}
+		} else {
+			info.Summary = prefix + "代理池自动分配"
+		}
 	case ModeMihomo:
 		info.MihomoNode = eff.MihomoNode
 		info.NodeName = eff.MihomoNode
@@ -820,14 +860,13 @@ func (m *Manager) resolveTransport(accountID, region string) (*http.Transport, e
 		tr, _, err := m.getOrCreateMihomoTransportLocked(eff.MihomoNode)
 		return tr, err
 	case ModeFixed:
+		// 绑定节点丢失/停用时不再硬报错（拉余额/EOF 全部卡死），
+		// 回落到池内隐式固定自动分配
 		node, ok := m.findNodeLocked(eff.ProxyID)
-		if !ok {
-			return nil, fmt.Errorf("账号绑定的固定代理节点 (%s) 不存在", eff.ProxyID)
+		if ok && node.Enabled {
+			return m.getOrCreateTransportLocked(node)
 		}
-		if !node.Enabled {
-			return nil, fmt.Errorf("账号绑定的固定代理节点「%s」已停用", node.Name)
-		}
-		return m.getOrCreateTransportLocked(node)
+		fallthrough
 	case ModePool:
 		node, ok := m.pickPoolNodeLocked(accountID)
 		if !ok {
@@ -861,6 +900,11 @@ func (m *Manager) getOrCreateMihomoTransportLocked(nodeName string) (*http.Trans
 	return tr, resolved, nil
 }
 
+// pickPoolNodeLocked 以「隐式固定」语义为账号挑选代理池节点：
+// 优先沿用已持久化的一号一代理分配（PoolAssign），仅当分配缺失或节点
+// 不可用时才重新挑选并落盘。与旧 fnv 稳定哈希不同，失败可显式换节点
+// （RotateAccountNode），且自愈换节点轮次可重写分配。
+// 无账号 ID 的请求仍走轮询，不落盘。
 func (m *Manager) pickPoolNodeLocked(accountID string) (Node, bool) {
 	var healthy []Node
 	var fallback []Node
@@ -882,15 +926,124 @@ func (m *Manager) pickPoolNodeLocked(accountID string) (Node, bool) {
 	if len(pool) == 0 {
 		return Node{}, false
 	}
-	// 对有账号 ID 的请求优先按稳定哈希亲和映射同一健康节点，无账号 ID 时轮询
+	inPool := func(id string) (Node, bool) {
+		for _, n := range pool {
+			if n.ID == id {
+				return n, true
+			}
+		}
+		return Node{}, false
+	}
 	if accountID != "" {
-		h := fnv.New32a()
-		_, _ = h.Write([]byte(accountID))
-		return pool[int(h.Sum32())%len(pool)], true
+		// 隐式固定：沿用既有分配；节点已被测活判离候选池（删除/停用/不健康
+		// 且仍有健康节点可换）时才重新分配
+		if nid, ok := m.state.PoolAssign[accountID]; ok && nid != "" {
+			if n, found := inPool(nid); found {
+				return n, true
+			}
+		}
+		// 重新分配：优先健康节点，按当前占用数最少者优先，打散到多节点
+		pick := pool[0]
+		minLoad := -1
+		load := make(map[string]int, len(pool))
+		for _, nid := range m.state.PoolAssign {
+			load[nid]++
+		}
+		for _, n := range pool {
+			c := load[n.ID]
+			if minLoad < 0 || c < minLoad {
+				minLoad = c
+				pick = n
+			}
+		}
+		if _, ok := inPool(pick.ID); ok {
+			if m.state.PoolAssign == nil {
+				m.state.PoolAssign = map[string]string{}
+			}
+			m.state.PoolAssign[accountID] = pick.ID
+			_ = m.saveLocked()
+		}
+		return pick, true
 	}
 	idx := m.poolRR % uint64(len(pool))
 	m.poolRR++
 	return pool[idx], true
+}
+
+// SetAccountPoolNode 把账号绑定为代理池模式并给它指定隐式固定节点（一号一代理）。
+// 自愈换节点轮次专用：会覆盖此前的手动 fixed / 继承等绑定，使该账号纳入
+// 「失败自动切换 + 自愈可重写」的隐式固定体系。
+func (m *Manager) SetAccountPoolNode(accountID, nodeID string) error {
+	accountID = strings.TrimSpace(accountID)
+	nodeID = strings.TrimSpace(nodeID)
+	if accountID == "" || nodeID == "" {
+		return errors.New("账号 ID 与节点 ID 不能为空")
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if !m.nodeExistsLocked(nodeID) {
+		return ErrNodeNotFound
+	}
+	node, _ := m.findNodeLocked(nodeID)
+	if !node.Enabled {
+		return fmt.Errorf("节点「%s」已停用", node.Name)
+	}
+	if m.state.PoolAssign == nil {
+		m.state.PoolAssign = map[string]string{}
+	}
+	m.state.Bindings[accountID] = Binding{Mode: ModePool}
+	m.state.PoolAssign[accountID] = nodeID
+	return m.saveLocked()
+}
+
+// RotateAccountNode 拉余额/EOF 等网络失败后自动换节点（隐式固定轮转）：
+// 把该账号的池内分配换到另一个健康节点并落盘。返回新节点名与是否成功。
+// 手动 fixed 绑定不参与自动轮转（由自愈换节点轮次转为隐式固定后再轮转）。
+func (m *Manager) RotateAccountNode(accountID string) (string, bool) {
+	accountID = strings.TrimSpace(accountID)
+	if accountID == "" {
+		return "", false
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if b, ok := m.state.Bindings[accountID]; ok && b.Mode == ModeFixed {
+		return "", false
+	}
+	var healthy []Node
+	for _, n := range m.state.Nodes {
+		if !n.Enabled {
+			continue
+		}
+		h := m.health[n.ID]
+		if h == nil || h.Status == StatusHealthy || h.Status == StatusUnknown || h.Status == "" {
+			healthy = append(healthy, n)
+		}
+	}
+	if len(healthy) == 0 {
+		return "", false
+	}
+	current := m.state.PoolAssign[accountID]
+	pick := healthy[int(m.poolRR)%len(healthy)]
+	m.poolRR++
+	// 至少换到与当前不同的节点；只有一个节点时保留原分配
+	tried := 0
+	for pick.ID == current && tried < len(healthy) {
+		pick = healthy[int(m.poolRR)%len(healthy)]
+		m.poolRR++
+		tried++
+	}
+	if pick.ID == current {
+		return "", false
+	}
+	if m.state.PoolAssign == nil {
+		m.state.PoolAssign = map[string]string{}
+	}
+	m.state.PoolAssign[accountID] = pick.ID
+	_ = m.saveLocked()
+	if m.logger != nil {
+		m.logger.Info("ProxyPool", "账号 %s 网络失败自动换节点 → %s", accountID, pick.Name)
+	}
+	return pick.Name, true
 }
 
 // ProbeNode 对单个节点执行一次连通性与延迟检测。
@@ -1010,8 +1163,9 @@ func (m *Manager) HealthyNodeIDs() []string {
 func (m *Manager) ClearAllAccountBindings() int {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	n := len(m.state.Bindings)
+	n := len(m.state.Bindings) + len(m.state.PoolAssign)
 	m.state.Bindings = map[string]Binding{}
+	m.state.PoolAssign = map[string]string{}
 	_ = m.saveLocked()
 	return n
 }

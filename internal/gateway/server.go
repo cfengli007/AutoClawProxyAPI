@@ -50,6 +50,7 @@ type Server struct {
 	scheduler *scheduler.Engine
 	logger    *logging.Logger
 	startedAt time.Time
+	allocs    *allocLog
 
 	oauthMu       sync.Mutex
 	oauthSessions map[string]oauthSession
@@ -81,6 +82,7 @@ func NewServer(
 		scheduler:     sched,
 		logger:        logger,
 		startedAt:     time.Now(),
+		allocs:        &allocLog{},
 		oauthSessions: make(map[string]oauthSession),
 		smsSessions:   make(map[string]smsLoginSession),
 		panelSessions: make(map[string]panelSession),
@@ -164,6 +166,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /api/admin/heal/report", s.withPanelAuth(s.handleAdminHealReport))
 	mux.HandleFunc("POST /api/admin/heal/run", s.withPanelAuth(s.handleAdminHealRun))
 	mux.HandleFunc("PUT /api/admin/heal/config", s.withPanelAuth(s.handleAdminHealConfig))
+	mux.HandleFunc("GET /api/admin/allocations", s.withPanelAuth(s.handleAdminAllocations))
 	mux.HandleFunc("PUT /api/admin/accounts/{id}/tags", s.withPanelAuth(s.handleAdminSetTag))
 
 	// 模型路由

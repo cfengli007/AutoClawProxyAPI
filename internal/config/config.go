@@ -179,7 +179,7 @@ func Default() Config {
 		Heal: HealSettings{
 			ProbeEveryN:           10,
 			RatioThresholdPercent: 20,
-			ProbeModels:           []string{"glm-5.4", "glm-5.3"},
+			ProbeModels:           []string{"zai_glm-5.4", "zaicoding_glm-5.3"},
 			ProbeConcurrency:      2,
 		},
 	}
