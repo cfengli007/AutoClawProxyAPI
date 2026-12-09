@@ -1027,7 +1027,15 @@ footer{
 
         <div class="box table-wrap">
           <div class="box-title">
-            <span>账号标签表（quota / 可达 / 失败台账）· 按 GLM5.4→GLM5.3→其他权重排序，关停/零积分沉底</span>
+            <span>账号标签表（quota / 可达 / 失败台账）· 关停/零积分沉底</span>
+            <label style="margin-left:10px;font-size:12px;color:var(--dim,#888)">权重排序：
+              <select id="healSortMode" onchange="renderHealTags(lastHealTags)" style="font-size:12px">
+                <option value="glm-5.4">GLM5.4权重</option>
+                <option value="glm-5.3">GLM5.3权重</option>
+                <option value="other">其他权重</option>
+                <option value="balance">纯积分</option>
+              </select>
+            </label>
             <button class="btn sm" onclick="loadHealPanel()">↻ 刷新</button>
           </div>
           <table class="data">
@@ -1726,24 +1734,29 @@ function sameModelFamily(k, p){
   return longer.endsWith('_' + shorter) || longer.endsWith(':' + shorter) || longer.endsWith('-' + shorter);
 }
 
+let lastHealTags = {};
 function renderHealTags(tags){
+  lastHealTags = tags || {};
   const tbody = document.getElementById('healTagsTbody');
   const ids = Object.keys(tags);
   if (!ids.length){ tbody.innerHTML = '<tr><td colspan="6" class="dim">暂无标签记录（quota / 失败台账出现后自动落盘）</td></tr>'; return; }
   const accOf = id => (cachedAccounts || []).find(x => x.id === id);
   const labelOf = id => { const a = accOf(id); return a ? a.label : id; };
   const familyNone = (t, frag) => Object.entries(t.quota || {}).some(([m, v]) => v === 'none' && sameModelFamily(m, frag));
-  // 排序（用户裁定 2026-12-10）：
-  // 1) 被关停 / 零积分账号沉底；
-  // 2) 按 GLM5.4 → GLM5.3 → 其他模型权重排序（该族仍有额度者排前）；
-  // 3) 同权重档内按积分降序（高价值优先），再按失败台账降序（问题可见）。
+  const otherNone = t => Object.entries(t.quota || {}).some(([m, v]) => v === 'none' && !sameModelFamily(m, 'glm-5.4') && !sameModelFamily(m, 'glm-5.3'));
+  // 排序（可选权重档，2026-12-10 用户裁定：权重排序可选，不是依次）：
+  // 1) 被关停 / 零积分账号永远沉底；
+  // 2) 选中权重档：该档仍有额度者排前（glm-5.4 / glm-5.3 / 其他），纯积分档只看积分；
+  // 3) 同档内按积分降序（高价值优先），再按失败台账降序（问题可见）。
+  const mode = (document.getElementById('healSortMode') || {}).value || 'glm-5.4';
   const sortKey = id => {
     const a = accOf(id) || {};
     const t = tags[id] || {};
     if (a.disabled || (a.balance_known && a.balance <= 0)) return [100, 0, 0, id];
-    const has54 = !familyNone(t, 'glm-5.4') ? 0 : 1;
-    const has53 = !familyNone(t, 'glm-5.3') ? 0 : 1;
-    const tier = has54 === 0 ? 0 : (has53 === 0 ? 1 : 2);
+    let tier = 0;
+    if (mode === 'glm-5.4') tier = familyNone(t, 'glm-5.4') ? 1 : 0;
+    else if (mode === 'glm-5.3') tier = familyNone(t, 'glm-5.3') ? 1 : 0;
+    else if (mode === 'other') tier = otherNone(t) ? 1 : 0;
     const bal = a.balance_known ? -a.balance : 1e12; // 未知积分排后
     return [tier, bal, -(t.fail_streak || 0), id];
   };
