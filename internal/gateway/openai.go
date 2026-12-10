@@ -61,10 +61,10 @@ func (s *Server) handleChatCompletions(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	stickyKey := deriveStickySessionKey(meta.Model, rawBody, rawBody)
+	stickyKey := deriveStickySessionKey(r, meta.Model, rawBody, rawBody)
 
 	if meta.Stream {
-		resp, usedAcc, err := s.executeChatStreamWithFailover(r.Context(), r.RemoteAddr, meta.Model, rawBody, stickyKey)
+		resp, usedAcc, err := s.executeChatStreamWithFailover(r.Context(), clientDisplay(r), meta.Model, rawBody, stickyKey)
 		if err != nil {
 			writeOpenAIUpstreamError(w, err)
 			return
@@ -76,7 +76,7 @@ func (s *Server) handleChatCompletions(w http.ResponseWriter, r *http.Request) {
 
 	w.Header().Set("Content-Type", "application/json; charset=utf-8")
 	hb := startJSONHeartbeat(w)
-	payload, _, err := s.executeChatWithFailover(r.Context(), r.RemoteAddr, meta.Model, rawBody, stickyKey)
+	payload, _, err := s.executeChatWithFailover(r.Context(), clientDisplay(r), meta.Model, rawBody, stickyKey)
 	hb.Stop()
 	if err != nil {
 		writeOpenAIUpstreamError(w, err)
@@ -104,10 +104,10 @@ func (s *Server) handleResponses(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	stickyKey := deriveStickySessionKey(model, rawBody, chatBody)
+	stickyKey := deriveStickySessionKey(r, model, rawBody, chatBody)
 
 	if stream {
-		resp, _, err := s.executeChatStreamWithFailover(r.Context(), r.RemoteAddr, model, chatBody, stickyKey)
+		resp, _, err := s.executeChatStreamWithFailover(r.Context(), clientDisplay(r), model, chatBody, stickyKey)
 		if err != nil {
 			writeOpenAIUpstreamError(w, err)
 			return
@@ -144,7 +144,7 @@ func (s *Server) handleResponses(w http.ResponseWriter, r *http.Request) {
 
 	w.Header().Set("Content-Type", "application/json; charset=utf-8")
 	hb := startJSONHeartbeat(w)
-	payload, _, err := s.executeChatWithFailover(r.Context(), r.RemoteAddr, model, chatBody, stickyKey)
+	payload, _, err := s.executeChatWithFailover(r.Context(), clientDisplay(r), model, chatBody, stickyKey)
 	hb.Stop()
 	if err != nil {
 		writeOpenAIUpstreamError(w, err)

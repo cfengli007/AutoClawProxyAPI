@@ -4,28 +4,38 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"net/http"
 	"strings"
 )
 
-// deriveStickySessionKey 为多轮对话推导短时会话粘性键（同时覆盖 /v1/chat/completions、/v1/responses 与 /v1/messages）：
-//  1. 优先使用客户端显式会话/缓存标识（prompt_cache_key、conversation / conversation_id、previous_response_id、session_id、metadata.user_id）；
-//  2. 若未显式携带，则基于「模型 + 首条 system/developer 文本 + 首条 user 文本」计算稳定哈希，
-//     确保同一多轮长上下文对话稳定命中同一账号以提升上游 Prompt Cache 命中率。
-func deriveStickySessionKey(requestedModel string, rawReqBody, chatBody []byte) string {
+// deriveStickySessionKey 为多轮对话推导短时会话粘性键（同时覆盖 /v1/chat/completions、/v1/responses 与 /v1/messages）。
+// 身份隔离：混入 callerIdentity（X-Conversation-Id / API Key 指纹 / 真实 IP），
+// 保证不同对话、不同进程各自绑定账号，不互抢。
+// 会话内容：
+//  1. 优先客户端显式会话标识（prompt_cache_key、conversation / conversation_id、
+//     previous_response_id、session_id、metadata.user_id，以及头 X-Conversation-Id）；
+//  2. 否则基于「模型 + 首条 system/developer 文本 + 首条 user 文本」哈希，
+//     同一多轮长上下文稳定命中同一账号以提升上游 Prompt Cache 命中率。
+func deriveStickySessionKey(r *http.Request, requestedModel string, rawReqBody, chatBody []byte) string {
 	model := strings.ToLower(strings.TrimSpace(requestedModel))
-	if model == "" {
+	identity := callerIdentity(r)
+	if model == "" && identity == "" {
 		return ""
 	}
 
-	if explicit := extractExplicitSessionKey(rawReqBody); explicit != "" {
-		return hashStickyParts(model, "explicit", explicit)
+	explicit := extractExplicitSessionKey(rawReqBody, r)
+	if explicit == "" {
+		sysPrefix, userPrefix := extractConversationPrefix(chatBody)
+		if sysPrefix == "" && userPrefix == "" {
+			if identity == "" {
+				return ""
+			}
+			// 无会话内容时仍按身份粘住，避免同进程并发乱跳账号
+			return hashStickyParts(model, "identity", identity)
+		}
+		return hashStickyParts(model, "identity", identity, "prefix", sysPrefix, userPrefix)
 	}
-
-	sysPrefix, userPrefix := extractConversationPrefix(chatBody)
-	if sysPrefix == "" && userPrefix == "" {
-		return ""
-	}
-	return hashStickyParts(model, "prefix", sysPrefix, userPrefix)
+	return hashStickyParts(model, "identity", identity, "explicit", explicit)
 }
 
 func hashStickyParts(parts ...string) string {
@@ -39,7 +49,16 @@ func hashStickyParts(parts ...string) string {
 	return hex.EncodeToString(h.Sum(nil))[:32]
 }
 
-func extractExplicitSessionKey(raw []byte) string {
+func extractExplicitSessionKey(raw []byte, r *http.Request) string {
+	// 头优先：WorkBuddy 每个对话带 X-Conversation-Id（跨轮稳定）
+	if r != nil {
+		if cid := strings.TrimSpace(r.Header.Get("X-Conversation-Id")); cid != "" {
+			return "x_conv:" + cid
+		}
+		if sid := strings.TrimSpace(r.Header.Get("X-Session-Id")); sid != "" {
+			return "x_sid:" + sid
+		}
+	}
 	if len(raw) == 0 {
 		return ""
 	}
@@ -69,6 +88,9 @@ func extractExplicitSessionKey(raw []byte) string {
 		if s := stringField(meta["session_id"]); s != "" {
 			return "meta_session:" + s
 		}
+	}
+	if s := stringField(payload["user"]); s != "" {
+		return "user:" + s
 	}
 	return ""
 }

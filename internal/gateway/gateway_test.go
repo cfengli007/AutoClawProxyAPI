@@ -440,3 +440,137 @@ func TestHealProbeEveryNFollowsHealthInterval(t *testing.T) {
 		t.Fatalf("间隔 30→60 后 N = %d, want 6", got)
 	}
 }
+
+func TestRealClientAddrAndCallerIdentity(t *testing.T) {
+	mk := func(remote string, hdr map[string]string) *http.Request {
+		r := httptest.NewRequest(http.MethodPost, "/v1/chat/completions", nil)
+		r.RemoteAddr = remote
+		for k, v := range hdr {
+			r.Header.Set(k, v)
+		}
+		return r
+	}
+
+	// 路由器回落：TCP 源是路由器，头里是真实客户端
+	r := mk("192.168.1.101:46940", map[string]string{
+		"X-Real-Ip":           "192.168.1.2",
+		"X-Forwarded-For":     "192.168.1.2",
+		"X-Conversation-Id":   "conv-aaa",
+		"X-Api-Key":           "vKey-test-1",
+	})
+	if got := realClientAddr(r); got != "192.168.1.2:46940" {
+		t.Fatalf("realClientAddr = %q, want 192.168.1.2:46940", got)
+	}
+	if got := realClientIP(r); got != "192.168.1.2" {
+		t.Fatalf("realClientIP = %q, want 192.168.1.2", got)
+	}
+
+	// 只有 XFF 链：取最左
+	r = mk("10.0.0.1:1234", map[string]string{"X-Forwarded-For": "192.168.1.3, 192.168.1.101"})
+	if got := realClientIP(r); got != "192.168.1.3" {
+		t.Fatalf("XFF 最左 = %q, want 192.168.1.3", got)
+	}
+
+	// 无头：退回 TCP 对端
+	r = mk("192.168.1.2:5555", nil)
+	if got := realClientAddr(r); got != "192.168.1.2:5555" {
+		t.Fatalf("无头回退 = %q, want 192.168.1.2:5555", got)
+	}
+
+	// 身份：对话 ID 主导，端口不影响
+	a := callerIdentity(mk("192.168.1.101:1111", map[string]string{
+		"X-Conversation-Id": "conv-aaa", "X-Api-Key": "vKey-1", "X-Real-Ip": "192.168.1.2",
+		"User-Agent": "WorkBuddy/5.12.3 CLI/2.181.0",
+	}))
+	b := callerIdentity(mk("192.168.1.101:2222", map[string]string{
+		"X-Conversation-Id": "conv-aaa", "X-Api-Key": "vKey-1", "X-Real-Ip": "192.168.1.2",
+		"User-Agent": "WorkBuddy/5.12.3 CLI/2.181.0",
+	}))
+	if a != b {
+		t.Fatalf("同对话不同端口应同一身份: %q vs %q", a, b)
+	}
+	c := callerIdentity(mk("192.168.1.101:3333", map[string]string{
+		"X-Conversation-Id": "conv-bbb", "X-Api-Key": "vKey-1", "X-Real-Ip": "192.168.1.2",
+		"User-Agent": "WorkBuddy/5.12.3 CLI/2.181.0",
+	}))
+	if a == c {
+		t.Fatalf("不同对话应不同身份: %q", a)
+	}
+	d := callerIdentity(mk("192.168.1.101:4444", map[string]string{
+		"X-Conversation-Id": "conv-aaa", "X-Api-Key": "vKey-2", "X-Real-Ip": "192.168.1.2",
+	}))
+	if a == d {
+		t.Fatalf("不同 API Key 应不同身份: %q", a)
+	}
+
+	// 粘性键：同内容不同对话 → 不同键（不互抢）
+	body := []byte(`{"model":"zai_glm-5.4","messages":[{"role":"system","content":"你是助手"},{"role":"user","content":"你好"}]}`)
+	k1 := deriveStickySessionKey(mk("1.2.3.4:1", map[string]string{"X-Conversation-Id": "conv-aaa"}), "zai_glm-5.4", body, body)
+	k2 := deriveStickySessionKey(mk("1.2.3.4:2", map[string]string{"X-Conversation-Id": "conv-bbb"}), "zai_glm-5.4", body, body)
+	if k1 == "" || k2 == "" || k1 == k2 {
+		t.Fatalf("不同对话同内容应得到不同粘性键: %q vs %q", k1, k2)
+	}
+	// 同对话同内容 → 同键（跨轮粘住）
+	k3 := deriveStickySessionKey(mk("1.2.3.4:9", map[string]string{"X-Conversation-Id": "conv-aaa"}), "zai_glm-5.4", body, body)
+	if k1 != k3 {
+		t.Fatalf("同对话应稳定粘性键: %q vs %q", k1, k3)
+	}
+	// X-Conversation-Request-Id 每轮都变，不得分裂身份
+	k4 := deriveStickySessionKey(mk("1.2.3.4:8", map[string]string{
+		"X-Conversation-Id": "conv-aaa", "X-Conversation-Request-Id": "req-1",
+	}), "zai_glm-5.4", body, body)
+	k5 := deriveStickySessionKey(mk("1.2.3.4:7", map[string]string{
+		"X-Conversation-Id": "conv-aaa", "X-Conversation-Request-Id": "req-2",
+	}), "zai_glm-5.4", body, body)
+	if k4 != k5 {
+		t.Fatalf("Request-Id 不应影响粘性键: %q vs %q", k4, k5)
+	}
+}
+
+func TestClientKindAttribution(t *testing.T) {
+	mk := func(hdr map[string]string) *http.Request {
+		r := httptest.NewRequest(http.MethodPost, "/v1/chat/completions", nil)
+		r.RemoteAddr = "192.168.1.2:1234"
+		for k, v := range hdr {
+			r.Header.Set(k, v)
+		}
+		return r
+	}
+	// WorkBuddy：UA 或会话头
+	if k := clientKind(mk(map[string]string{"User-Agent": "WorkBuddy/5.12.3 WorkBuddy/5.12.3 CLI/2.181.0"})); k != "WorkBuddy" {
+		t.Fatalf("UA WorkBuddy 识别失败: %q", k)
+	}
+	if k := clientKind(mk(map[string]string{
+		"User-Agent": "WorkBuddy/5.12.3 CLI/2.181.0", "X-Conversation-Id": "c-1",
+	})); k != "WorkBuddy" {
+		t.Fatalf("UA+会话头识别失败: %q", k)
+	}
+	// Claude Code
+	if k := clientKind(mk(map[string]string{"User-Agent": "claude-cli/1.0.0"})); k != "ClaudeCode" {
+		t.Fatalf("claude-cli 识别失败: %q", k)
+	}
+	// 其它客户端：不带会话头 → other，不冒充 WorkBuddy
+	if k := clientKind(mk(map[string]string{"User-Agent": "my-bot/1.0"})); k != "other" {
+		t.Fatalf("未知客户端应为 other: %q", k)
+	}
+	// 分配链短标签
+	r := mk(map[string]string{
+		"User-Agent": "WorkBuddy/5.12.3 CLI/2.181.0", "X-Conversation-Id": "5e32b6f4-36e6-42ad",
+		"X-Real-Ip": "192.168.1.2",
+	})
+	if lab := clientShortLabel(r); lab != "WB#5e32b6f4" {
+		t.Fatalf("短标签 = %q, want WB#5e32b6f4", lab)
+	}
+	if disp := clientDisplay(r); !strings.HasPrefix(disp, "WB#5e32b6f4@192.168.1.2:") {
+		t.Fatalf("clientDisplay = %q", disp)
+	}
+	// 其它客户端粘性键与 WorkBuddy 隔离（即使内容相同）
+	body := []byte(`{"model":"zai_glm-5.4","messages":[{"role":"user","content":"hi"}]}`)
+	kWB := deriveStickySessionKey(mk(map[string]string{
+		"User-Agent": "WorkBuddy/5.12.3 CLI/2.181.0", "X-Conversation-Id": "conv-1",
+	}), "zai_glm-5.4", body, body)
+	kOther := deriveStickySessionKey(mk(map[string]string{"User-Agent": "my-bot/1.0"}), "zai_glm-5.4", body, body)
+	if kWB == kOther {
+		t.Fatalf("WorkBuddy 与其它客户端不应共享粘性键: %q", kWB)
+	}
+}

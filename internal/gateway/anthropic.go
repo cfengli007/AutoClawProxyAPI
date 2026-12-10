@@ -27,10 +27,10 @@ func (s *Server) handleAnthropicMessages(w http.ResponseWriter, r *http.Request)
 		return
 	}
 
-	stickyKey := deriveStickySessionKey(model, rawBody, chatBody)
+	stickyKey := deriveStickySessionKey(r, model, rawBody, chatBody)
 
 	if stream {
-		resp, _, err := s.executeChatStreamWithFailover(r.Context(), r.RemoteAddr, model, chatBody, stickyKey)
+		resp, _, err := s.executeChatStreamWithFailover(r.Context(), clientDisplay(r), model, chatBody, stickyKey)
 		if err != nil {
 			writeAnthropicUpstreamError(w, err)
 			return
@@ -67,7 +67,7 @@ func (s *Server) handleAnthropicMessages(w http.ResponseWriter, r *http.Request)
 
 	w.Header().Set("Content-Type", "application/json; charset=utf-8")
 	hb := startJSONHeartbeat(w)
-	payload, _, err := s.executeChatWithFailover(r.Context(), r.RemoteAddr, model, chatBody, stickyKey)
+	payload, _, err := s.executeChatWithFailover(r.Context(), clientDisplay(r), model, chatBody, stickyKey)
 	hb.Stop()
 	if err != nil {
 		writeAnthropicUpstreamError(w, err)
