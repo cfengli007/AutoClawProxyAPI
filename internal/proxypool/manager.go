@@ -661,6 +661,13 @@ func (m *Manager) RemoveAccountBinding(accountID string) {
 	}
 }
 
+// HealthConfig 返回当前后台测活参数快照（供触发间隔 N 的下限联动）。
+func (m *Manager) HealthConfig() HealthConfig {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	return m.state.Health
+}
+
 // UpdateHealthConfig 更新后台测活参数并唤醒定时器立即应用。
 func (m *Manager) UpdateHealthConfig(hc HealthConfig) (HealthConfig, error) {
 	norm := hc.Normalize()

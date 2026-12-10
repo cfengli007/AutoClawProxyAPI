@@ -88,9 +88,10 @@ func New(cfgMgr *config.Manager, pool *accounts.Pool, router *accounts.Router, p
 }
 
 // healConfigFromSettings 把持久化配置映射为自愈运行参数（缺省走默认值）。
+// N 的动态下限（随测活间隔）由 NewHealer/SetConfig 统一夹取，这里只挡非法值。
 func healConfigFromSettings(s config.HealSettings) HealConfig {
 	cfg := DefaultHealConfig()
-	if s.ProbeEveryN >= 5 {
+	if s.ProbeEveryN >= 1 {
 		cfg.ProbeEveryN = s.ProbeEveryN
 	}
 	if s.RatioThresholdPercent > 0 && s.RatioThresholdPercent <= 100 {

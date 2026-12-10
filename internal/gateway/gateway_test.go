@@ -375,3 +375,68 @@ func TestGatewayQuotaErrorDoesNotFreezeOtherModels(t *testing.T) {
 		t.Fatalf("模型级冷却中不应再次请求上游: before=%d after=%d", before, quotaHits.Load())
 	}
 }
+
+// TestHealProbeEveryNFollowsHealthInterval 验证：
+// 1) 保存自愈设置时 N 被测活间隔下限钳制；
+// 2) 修改测活间隔时 N 被动等比换算（N×间隔 不变），且 N 的修改不影响间隔。
+func TestHealProbeEveryNFollowsHealthInterval(t *testing.T) {
+	srv, handler, _, cfgMgr := setupTestServer(t, "http://127.0.0.1:1")
+	_ = srv
+
+	session := panelSessionForTest(t, handler)
+
+	// 基线：测活间隔 60s，N=10（一轮 10 分钟）
+	if got := cfgMgr.Get().Heal.ProbeEveryN; got != 10 {
+		t.Fatalf("初始 N = %d, want 10", got)
+	}
+
+	// 1) N 低于下限应被抬升：30s 间隔下限=10，存 N=3 → 10
+	rec := httptest.NewRecorder()
+	handler.ServeHTTP(rec, adminJSONRequest(http.MethodPut, "/api/admin/proxies/health", session,
+		`{"enabled":true,"url":"https://www.gstatic.com/generate_204","interval_sec":30,"timeout_sec":10}`))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("保存测活设置失败: %d %s", rec.Code, rec.Body.String())
+	}
+	// 60s×10=600s；30s → N=20（等比换算，不是下限钳制）
+	if got := cfgMgr.Get().Heal.ProbeEveryN; got != 20 {
+		t.Fatalf("间隔 60→30 后 N = %d, want 20", got)
+	}
+
+	rec = httptest.NewRecorder()
+	handler.ServeHTTP(rec, adminJSONRequest(http.MethodPut, "/api/admin/heal/config", session,
+		`{"probe_every_n":3}`))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("保存自愈设置失败: %d %s", rec.Code, rec.Body.String())
+	}
+	if got := cfgMgr.Get().Heal.ProbeEveryN; got != 10 {
+		t.Fatalf("30s 间隔下存 N=3 应抬到下限 10, got %d", got)
+	}
+
+	// 2) 改 N 不影响测活间隔
+	if got := srv.proxyMgr.HealthConfig().IntervalSec; got != 30 {
+		t.Fatalf("测活间隔应保持 30, got %d", got)
+	}
+	rec = httptest.NewRecorder()
+	handler.ServeHTTP(rec, adminJSONRequest(http.MethodPut, "/api/admin/heal/config", session,
+		`{"probe_every_n":12}`))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("保存 N 失败: %d %s", rec.Code, rec.Body.String())
+	}
+	if got := cfgMgr.Get().Heal.ProbeEveryN; got != 12 {
+		t.Fatalf("N = %d, want 12", got)
+	}
+	if got := srv.proxyMgr.HealthConfig().IntervalSec; got != 30 {
+		t.Fatalf("改 N 后测活间隔不应被改动, got %d", got)
+	}
+
+	// 3) 再改间隔 30→60：N=12 → 6（等比换算保持 360s 墙钟）
+	rec = httptest.NewRecorder()
+	handler.ServeHTTP(rec, adminJSONRequest(http.MethodPut, "/api/admin/proxies/health", session,
+		`{"enabled":true,"url":"https://www.gstatic.com/generate_204","interval_sec":60,"timeout_sec":10}`))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("再次保存测活设置失败: %d %s", rec.Code, rec.Body.String())
+	}
+	if got := cfgMgr.Get().Heal.ProbeEveryN; got != 6 {
+		t.Fatalf("间隔 30→60 后 N = %d, want 6", got)
+	}
+}

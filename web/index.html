@@ -996,8 +996,9 @@ footer{
           </div>
           <div class="form-grid">
             <div class="field">
-              <label>触发间隔（每 N 次测活，N≥5，10 ≈ 10 分钟一轮）</label>
-              <input type="number" id="healProbeEveryN" min="5" placeholder="10">
+              <label>触发间隔（每 N 次测活；<span id="healMinNHint">N≥5</span>，<span id="healRoundHint">10 ≈ 10 分钟一轮</span>）</label>
+              <input type="number" id="healProbeEveryN" min="5" placeholder="10" oninput="applyHealMinHint(undefined, undefined, this.value)">
+              <div class="dim" style="font-size:11px;margin-top:4px">N 的下限随测活间隔联动：N ≥ max(1, ceil(5 分钟 ÷ 测活间隔))。修改测活间隔保存后，N 会按 N×间隔 不变自动换算；改 N 不影响测活间隔。</div>
             </div>
             <div class="field">
               <label>升级轮次 2 / 猛药的价值占比阈值（待修价值分占比 ≥ %；轮次 1 必走不受此限）</label>
@@ -1657,6 +1658,24 @@ async function changePanelPassword(){
 }
 
 /* ====== 调度与自愈 [8] ====== */
+let lastProbeIntervalSec = 60;
+function applyHealMinHint(intervalSec, minN, currentN){
+  const sec = parseInt(intervalSec, 10) || lastProbeIntervalSec || 60;
+  lastProbeIntervalSec = sec;
+  const mn = parseInt(minN, 10) || Math.max(1, Math.ceil(300 / sec));
+  const n = parseInt(currentN, 10) || parseInt(document.getElementById('healProbeEveryN').value, 10) || 10;
+  const hint = document.getElementById('healMinNHint');
+  if (hint) hint.textContent = `N≥${mn}`;
+  const input = document.getElementById('healProbeEveryN');
+  if (input) input.min = mn;
+  const round = document.getElementById('healRoundHint');
+  if (round){
+    const minutes = (n * sec / 60);
+    const txt = minutes >= 1 ? (Math.round(minutes * 10) / 10) + ' 分钟一轮' : Math.round(n * sec) + ' 秒一轮';
+    round.textContent = `${n} ≈ ${txt}`;
+  }
+}
+
 async function loadHealPanel(){
   try{
     const d = await apiFetch('/api/admin/heal/report');
@@ -1665,6 +1684,7 @@ async function loadHealPanel(){
     document.getElementById('healRatioThreshold').value = cfg.ratio_threshold_percent ?? 20;
     document.getElementById('healProbeModels').value = (cfg.probe_models || []).join(', ');
     document.getElementById('healProbeConcurrency').value = cfg.probe_concurrency ?? 2;
+    applyHealMinHint(cfg.interval_sec, cfg.min_probe_every_n, cfg.probe_every_n);
     document.getElementById('healRunningHint').textContent = d.running ? '⏳ 自愈执行中…' : '';
 
     renderHealReport(d.report);
@@ -1811,7 +1831,10 @@ async function saveHealConfig(){
     probe_concurrency: parseInt(document.getElementById('healProbeConcurrency').value, 10) || 2,
   };
   try{
-    await apiFetch('/api/admin/heal/config', { method:'PUT', body:JSON.stringify(payload) });
+    const res = await apiFetch('/api/admin/heal/config', { method:'PUT', body:JSON.stringify(payload) });
+    const n = (res.config && res.config.probe_every_n) || payload.probe_every_n;
+    if (res.config) document.getElementById('healProbeEveryN').value = n;
+    applyHealMinHint(undefined, res.min_probe_every_n, n);
     toast('自愈设置已保存并热生效');
     loadHealPanel();
   } catch(e){ toast('保存失败: ' + e.message, true); }
@@ -2707,6 +2730,8 @@ async function saveProxyHealth(){
   try{
     const res = await apiFetch('/api/admin/proxies/health', { method:'PUT', body:JSON.stringify(payload) });
     toast(res.message);
+    // 测活间隔变更会联动换算 N，刷新自愈面板展示
+    if (typeof loadHealPanel === 'function') loadHealPanel();
   } catch(e){ toast(e.message, true); }
 }
 

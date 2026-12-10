@@ -86,3 +86,46 @@ func TestLoadCreatesDefaultAndMigratesLegacyKeys(t *testing.T) {
 		t.Fatalf("别名解析异常: %+v", cfg.Routing.Aliases)
 	}
 }
+
+func TestMinProbeEveryN(t *testing.T) {
+	cases := []struct {
+		intervalSec int
+		want        int
+	}{
+		{0, 5},   // 无效间隔按 60s：ceil(300/60)=5
+		{60, 5},  // 1 分钟测活 → 至少 5 次
+		{30, 10}, // 30 秒测活 → 至少 10 次
+		{120, 3}, // 2 分钟测活 → 至少 3 次
+		{300, 1}, // 5 分钟一轮刚好 1 次
+		{600, 1}, // 超过 5 分钟也兜底 1
+		{10, 30}, // 10 秒测活 → 至少 30 次
+	}
+	for _, c := range cases {
+		if got := MinProbeEveryN(c.intervalSec); got != c.want {
+			t.Fatalf("MinProbeEveryN(%d) = %d, want %d", c.intervalSec, got, c.want)
+		}
+	}
+}
+
+func TestRescaleProbeEveryN(t *testing.T) {
+	// 60s×10 = 600s；改为 30s → N=20（墙钟不变）
+	if got := RescaleProbeEveryN(10, 60, 30); got != 20 {
+		t.Fatalf("10@60→30 = %d, want 20", got)
+	}
+	// 60s×10 = 600s；改为 120s → N=5
+	if got := RescaleProbeEveryN(10, 60, 120); got != 5 {
+		t.Fatalf("10@60→120 = %d, want 5", got)
+	}
+	// 换算结果低于新下限则抬到下限：1@60 → 30s 下限 10
+	if got := RescaleProbeEveryN(1, 60, 30); got != 10 {
+		t.Fatalf("1@60→30 = %d, want 10（抬到下限）", got)
+	}
+	// 换算结果四舍五入：10@60→45 → 10*60/45≈13.33 → 13
+	if got := RescaleProbeEveryN(10, 60, 45); got != 13 {
+		t.Fatalf("10@60→45 = %d, want 13", got)
+	}
+	// 非法输入兜底
+	if got := RescaleProbeEveryN(0, 0, 0); got != 5 {
+		t.Fatalf("非法输入 = %d, want 5", got)
+	}
+}

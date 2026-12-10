@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"math"
 	"os"
 	"path/filepath"
 	"strings"
@@ -108,6 +109,7 @@ type Config struct {
 // HealSettings 定义后台自愈（调度与自愈面板）的可调参数。
 type HealSettings struct {
 	// ProbeEveryN 每 N 次代理测活触发一轮完整自愈（1 次测活约 1 分钟）。
+	// 下限随测活间隔联动：N ≥ max(1, ceil(5*60/测活间隔))，见 MinProbeEveryN。
 	ProbeEveryN int `json:"probe_every_n"`
 	// RatioThresholdPercent 不可达账号价值分占比阈值（%），低于则跳过换节点轮次。
 	RatioThresholdPercent float64 `json:"ratio_threshold_percent"`
@@ -115,6 +117,41 @@ type HealSettings struct {
 	ProbeModels []string `json:"probe_models"`
 	// ProbeConcurrency 阶段 8 额度探测并发数。
 	ProbeConcurrency int `json:"probe_concurrency"`
+}
+
+// MinProbeEveryN 返回触发间隔 N 的下限：N ≥ max(1, ceil(5*60/intervalSec))。
+// 语义：自愈一轮的时间间隔 = N × 测活间隔 ≥ 5 分钟（N≥1 兜底）。
+// 修改测活间隔时下限随之变化；N 的修改不影响测活间隔。
+func MinProbeEveryN(intervalSec int) int {
+	if intervalSec <= 0 {
+		intervalSec = 60
+	}
+	minN := (5*60 + intervalSec - 1) / intervalSec // ceil(300/intervalSec)
+	if minN < 1 {
+		minN = 1
+	}
+	return minN
+}
+
+// RescaleProbeEveryN 在测活间隔由 oldSec 改为 newSec 后被动换算触发间隔 N：
+// N(new) = round(N(old) × oldSec / newSec)，保持一轮的墙钟时长不变；
+// 结果再夹到新间隔的下限内（MinProbeEveryN）。
+// 只应在修改测活间隔时调用；N 的修改不得反向影响测活间隔。
+func RescaleProbeEveryN(n, oldSec, newSec int) int {
+	if n < 1 {
+		n = 1
+	}
+	if oldSec <= 0 {
+		oldSec = 60
+	}
+	if newSec <= 0 {
+		newSec = 60
+	}
+	scaled := int(math.Round(float64(n) * float64(oldSec) / float64(newSec)))
+	if minN := MinProbeEveryN(newSec); scaled < minN {
+		scaled = minN
+	}
+	return scaled
 }
 
 // ProxyConfig 保留用于兼容迁移旧版静态代理配置，运行期统一由代理池管理。
@@ -261,7 +298,8 @@ func (c *Config) Normalize() {
 
 	c.Checkin.Time = NormalizeClockTime(c.Checkin.Time, def.Checkin.Time)
 
-	if c.Heal.ProbeEveryN < 5 {
+	// N 的动态下限（随测活间隔）由调用点夹取，这里只挡非法值。
+	if c.Heal.ProbeEveryN < 1 {
 		c.Heal.ProbeEveryN = def.Heal.ProbeEveryN
 	}
 	if c.Heal.RatioThresholdPercent <= 0 || c.Heal.RatioThresholdPercent > 100 {

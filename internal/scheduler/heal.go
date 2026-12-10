@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"autoclaw2api/internal/accounts"
+	"autoclaw2api/internal/config"
 	"autoclaw2api/internal/logging"
 	"autoclaw2api/internal/protocol"
 	"autoclaw2api/internal/proxypool"
@@ -71,10 +72,19 @@ type Healer struct {
 	running        bool
 }
 
-// NewHealer 创建自愈器。refreshBalance 由 Engine 注入（拉余额入口）。
-func NewHealer(cfg HealConfig, pool *accounts.Pool, proxy *proxypool.Manager, logger *logging.Logger) *Healer {
-	if cfg.ProbeEveryN < 5 {
-		cfg.ProbeEveryN = 5
+// minProbeEveryN 返回触发间隔 N 的动态下限：随测活间隔联动（N ≥ max(1, ceil(5*60/测活间隔))）。
+func (h *Healer) minProbeEveryN() int {
+	intervalSec := 0
+	if h.proxy != nil {
+		intervalSec = h.proxy.HealthConfig().IntervalSec
+	}
+	return config.MinProbeEveryN(intervalSec)
+}
+
+// normalizeCfg 按当前测活间隔夹取运行参数。
+func (h *Healer) normalizeCfg(cfg HealConfig) HealConfig {
+	if cfg.ProbeEveryN < h.minProbeEveryN() {
+		cfg.ProbeEveryN = h.minProbeEveryN()
 	}
 	if cfg.ProbeConcurrency < 1 {
 		cfg.ProbeConcurrency = 2
@@ -82,7 +92,14 @@ func NewHealer(cfg HealConfig, pool *accounts.Pool, proxy *proxypool.Manager, lo
 	if len(cfg.ProbeModels) == 0 {
 		cfg.ProbeModels = DefaultHealConfig().ProbeModels
 	}
-	return &Healer{cfg: cfg, pool: pool, proxy: proxy, logger: logger}
+	return cfg
+}
+
+// NewHealer 创建自愈器。refreshBalance 由 Engine 注入（拉余额入口）。
+func NewHealer(cfg HealConfig, pool *accounts.Pool, proxy *proxypool.Manager, logger *logging.Logger) *Healer {
+	h := &Healer{pool: pool, proxy: proxy, logger: logger}
+	h.cfg = h.normalizeCfg(cfg)
+	return h
 }
 
 // SetBalanceRefresher 注入余额刷新函数。
@@ -105,19 +122,17 @@ func (h *Healer) Config() HealConfig {
 }
 
 // SetConfig 热更新自愈运行参数（UI 保存设置后调用）。
+// N 的下限随当前测活间隔变化；此入口不反向修改测活间隔。
 func (h *Healer) SetConfig(cfg HealConfig) {
-	if cfg.ProbeEveryN < 5 {
-		cfg.ProbeEveryN = 5
-	}
-	if cfg.ProbeConcurrency < 1 {
-		cfg.ProbeConcurrency = 2
-	}
-	if len(cfg.ProbeModels) == 0 {
-		cfg.ProbeModels = DefaultHealConfig().ProbeModels
-	}
+	cfg = h.normalizeCfg(cfg)
 	h.mu.Lock()
 	h.cfg = cfg
 	h.mu.Unlock()
+}
+
+// MinProbeEveryN 暴露当前测活间隔下 N 的下限（供 UI / API 返回）。
+func (h *Healer) MinProbeEveryN() int {
+	return h.minProbeEveryN()
 }
 
 // Running 返回自愈是否正在执行。

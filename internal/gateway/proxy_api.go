@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"strings"
 
+	"autoclaw2api/internal/config"
 	"autoclaw2api/internal/proxypool"
 )
 
@@ -120,15 +121,40 @@ func (s *Server) handleAdminProxyHealthConfig(w http.ResponseWriter, r *http.Req
 		writeJSON(w, http.StatusBadRequest, map[string]any{"error": "请求参数解析失败"})
 		return
 	}
+	old := proxypool.HealthConfig{}
+	if s.proxyMgr != nil {
+		old = s.proxyMgr.HealthConfig()
+	}
 	updated, err := s.proxyMgr.UpdateHealthConfig(body)
 	if err != nil {
 		writeJSON(w, http.StatusBadRequest, map[string]any{"error": err.Error()})
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{
+	// 联动：测活间隔变化时，触发间隔 N 被动等比换算（N×间隔 保持一轮墙钟时长），
+	// 并夹到新间隔的下限；N 的修改不影响测活间隔。
+	newN := 0
+	if old.IntervalSec > 0 && updated.IntervalSec != old.IntervalSec {
+		if _, uerr := s.cfgMgr.Update(func(c *config.Config) error {
+			c.Heal.ProbeEveryN = config.RescaleProbeEveryN(c.Heal.ProbeEveryN, old.IntervalSec, updated.IntervalSec)
+			c.Normalize()
+			return nil
+		}); uerr == nil {
+			newN = s.cfgMgr.Get().Heal.ProbeEveryN
+			if s.scheduler != nil && s.scheduler.Healer() != nil {
+				s.scheduler.Healer().SetConfig(schedulerHealConfig(s.cfgMgr.Get().Heal))
+			}
+		}
+	}
+	resp := map[string]any{
 		"message": "后台测活配置已保存",
 		"health":  updated,
-	})
+	}
+	if newN > 0 {
+		resp["message"] = fmt.Sprintf("后台测活配置已保存；测活间隔变更，触发间隔 N 已换算为 %d", newN)
+		resp["probe_every_n"] = newN
+		resp["min_probe_every_n"] = config.MinProbeEveryN(updated.IntervalSec)
+	}
+	writeJSON(w, http.StatusOK, resp)
 }
 
 func (s *Server) handleAdminProxyRegionBinding(w http.ResponseWriter, r *http.Request) {

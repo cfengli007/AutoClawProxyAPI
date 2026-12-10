@@ -984,6 +984,14 @@ func (s *Server) handleAdminHealReport(w http.ResponseWriter, _ *http.Request) {
 			"probe_concurrency":       hc.ProbeConcurrency,
 		}
 	}
+	intervalSec := 0
+	minN := config.MinProbeEveryN(0)
+	if s.proxyMgr != nil {
+		intervalSec = s.proxyMgr.HealthConfig().IntervalSec
+		minN = config.MinProbeEveryN(intervalSec)
+	}
+	cfg["interval_sec"] = intervalSec
+	cfg["min_probe_every_n"] = minN
 	writeJSON(w, http.StatusOK, map[string]any{
 		"report":  report,
 		"tags":    s.pool.Tags().Snapshot(),
@@ -993,6 +1001,7 @@ func (s *Server) handleAdminHealReport(w http.ResponseWriter, _ *http.Request) {
 }
 
 // handleAdminHealConfig 保存自愈参数（持久化到 config.json 并热更新自愈器）。
+// N 的下限随测活间隔联动：N ≥ max(1, ceil(5*60/测活间隔))；本入口只钳制 N，不改测活间隔。
 func (s *Server) handleAdminHealConfig(w http.ResponseWriter, r *http.Request) {
 	var body struct {
 		ProbeEveryN           *int      `json:"probe_every_n"`
@@ -1004,9 +1013,17 @@ func (s *Server) handleAdminHealConfig(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusBadRequest, map[string]any{"error": err.Error()})
 		return
 	}
+	minN := config.MinProbeEveryN(0)
+	if s.proxyMgr != nil {
+		minN = config.MinProbeEveryN(s.proxyMgr.HealthConfig().IntervalSec)
+	}
 	updated, err := s.cfgMgr.Update(func(c *config.Config) error {
 		if body.ProbeEveryN != nil {
-			c.Heal.ProbeEveryN = *body.ProbeEveryN
+			n := *body.ProbeEveryN
+			if n < minN {
+				n = minN
+			}
+			c.Heal.ProbeEveryN = n
 		}
 		if body.RatioThresholdPercent != nil {
 			c.Heal.RatioThresholdPercent = *body.RatioThresholdPercent
@@ -1027,13 +1044,17 @@ func (s *Server) handleAdminHealConfig(w http.ResponseWriter, r *http.Request) {
 	if s.scheduler != nil && s.scheduler.Healer() != nil {
 		s.scheduler.Healer().SetConfig(schedulerHealConfig(updated.Heal))
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "config": updated.Heal})
+	writeJSON(w, http.StatusOK, map[string]any{
+		"ok":                true,
+		"config":            updated.Heal,
+		"min_probe_every_n": minN,
+	})
 }
 
 // schedulerHealConfig 把持久化配置映射为自愈器运行参数。
 func schedulerHealConfig(s config.HealSettings) scheduler.HealConfig {
 	cfg := scheduler.DefaultHealConfig()
-	if s.ProbeEveryN >= 5 {
+	if s.ProbeEveryN >= 1 {
 		cfg.ProbeEveryN = s.ProbeEveryN
 	}
 	if s.RatioThresholdPercent > 0 && s.RatioThresholdPercent <= 100 {
