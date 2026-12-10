@@ -50,13 +50,13 @@ func hashStickyParts(parts ...string) string {
 }
 
 func extractExplicitSessionKey(raw []byte, r *http.Request) string {
-	// 头优先：WorkBuddy 每个对话带 X-Conversation-Id（跨轮稳定）
+	// 头优先：各客户端的会话标识（跨轮稳定）
+	// WorkBuddy X-Conversation-Id / DSH x-deepseek-harness-session-id /
+	// Codex session_id / OpenCode x-opencode-session-id / Goose agent-session-id /
+	// Claude Code X-Claude-Code-Session-Id / 通用 X-Session-Id
 	if r != nil {
-		if cid := strings.TrimSpace(r.Header.Get("X-Conversation-Id")); cid != "" {
-			return "x_conv:" + cid
-		}
-		if sid := strings.TrimSpace(r.Header.Get("X-Session-Id")); sid != "" {
-			return "x_sid:" + sid
+		if tag, id := callerSessionID(r); id != "" {
+			return "hdr_" + tag + ":" + id
 		}
 	}
 	if len(raw) == 0 {

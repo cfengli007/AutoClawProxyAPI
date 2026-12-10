@@ -574,3 +574,147 @@ func TestClientKindAttribution(t *testing.T) {
 		t.Fatalf("WorkBuddy 与其它客户端不应共享粘性键: %q", kWB)
 	}
 }
+
+// TestClientFingerprintMatrix 覆盖常见客户端/网关的真实指纹（按各家源码核对）：
+// 酒馆 custom_include_headers 自报、DSH 专用头（UA 被插件改写也认得出）、
+// Codex/OpenCode/Goose 会话头、Qwen Code 仿冒 claude-cli/0.x、new-api 网关 UA。
+func TestClientFingerprintMatrix(t *testing.T) {
+	mk := func(ua string, hdr map[string]string) *http.Request {
+		r := httptest.NewRequest(http.MethodPost, "/v1/chat/completions", nil)
+		r.RemoteAddr = "192.168.1.2:1234"
+		if ua != "" {
+			r.Header.Set("User-Agent", ua)
+		}
+		for k, v := range hdr {
+			r.Header.Set(k, v)
+		}
+		return r
+	}
+	cases := []struct {
+		name string
+		ua   string
+		hdr  map[string]string
+		want string
+	}{
+		// —— 酒馆：custom_include_headers（YAML）自报三头，实测原样透传 ——
+		{"酒馆自报三头", "node-fetch/3.3.2", map[string]string{
+			"X-Client-Name":    "SillyTavern",
+			"X-Client-Version": "1.19.0",
+			"X-Channel-Origin": "tavern",
+		}, "SillyTavern"},
+		{"酒馆仅 x-channel-origin", "node-fetch/3.3.2", map[string]string{
+			"X-Channel-Origin": "tavern",
+		}, "SillyTavern"},
+		{"酒馆仅 UA（无自报头）", "SillyTavern/1.19.0", nil, "SillyTavern"},
+
+		// —— DSH：专用头优先；UA 被 dsh-model-controls 改成 Claude Code 也认得出 ——
+		{"DSH 头+伪装 UA", "claude-cli/2.1.0 (external, cli)", map[string]string{
+			"X-Deepseek-Harness-User-Id":    "uuid-1",
+			"X-Deepseek-Harness-Session-Id": "ses-1",
+		}, "DSH"},
+		{"DSH 仅 session 头", "codex_cli_rs/0.9.0", map[string]string{
+			"X-Deepseek-Harness-Session-Id": "ses-2",
+		}, "DSH"},
+
+		// —— Codex ——
+		{"Codex originator 头", "", map[string]string{
+			"Originator": "codex_cli_rs",
+			"session_id": "conv-1",
+		}, "Codex"},
+		{"Codex UA", "codex_cli_rs/0.38.0 (windows 11; x86_64) WindowsTerminal", nil, "Codex"},
+
+		// —— OpenCode / Goose / Claude Code 会话头 ——
+		{"OpenCode 头", "", map[string]string{"X-Opencode-Session-Id": "ses_abc"}, "OpenCode"},
+		{"Goose 头", "", map[string]string{"Agent-Session-Id": "gs-1"}, "Goose"},
+		{"Claude Code 会话头", "", map[string]string{"X-Claude-Code-Session-Id": "cc-1"}, "ClaudeCode"},
+
+		// —— UA 兜底 ——
+		{"Qwen Code 仿冒 claude-cli/0.x", "claude-cli/0.12.0 (external, cli)", nil, "QwenCode"},
+		{"Qwen Code 原生 UA", "QwenCode/0.8.0", nil, "QwenCode"},
+		{"Gemini CLI", "GeminiCLI-tui/0.46.0/gemini-3-pro (win32; x64; terminal)", nil, "GeminiCLI"},
+		{"Kilo Code", "kilo/anthropic/0.4.2/cli", nil, "KiloCode"},
+		{"Cherry Studio", "Mozilla/5.0 CherryStudio/1.9.0", nil, "CherryStudio"},
+		{"Cherry Studio X-Title", "Mozilla/5.0", map[string]string{"X-Title": "Cherry Studio"}, "CherryStudio"},
+		{"Zed", "Zed/0.180.0 (macos; aarch64)", nil, "Zed"},
+		{"Copilot", "GitHubCopilotChat/1.2.3", nil, "Copilot"},
+
+		// —— 网关（new-api 等转发时的自身 UA）——
+		{"new-api 网关", "new-api/0.3.2", nil, "网关"},
+		{"one-api 网关", "one-api/0.6.7", nil, "网关"},
+
+		// —— 自定义名截断 ——
+		{"自定义客户端名", "", map[string]string{"X-Client-Name": "MyBot"}, "MyBot"},
+	}
+	for _, c := range cases {
+		got := clientKind(mk(c.ua, c.hdr))
+		if got != c.want {
+			t.Errorf("%s: clientKind = %q, want %q", c.name, got, c.want)
+		}
+	}
+}
+
+// TestCallerSessionIDHeaders 验证各客户端会话头进粘性键、每轮变化的 request-id 不进。
+func TestCallerSessionIDHeaders(t *testing.T) {
+	body := []byte(`{"model":"zai_glm-5.4","messages":[{"role":"user","content":"hi"}]}`)
+	key := func(hdr map[string]string) string {
+		r := httptest.NewRequest(http.MethodPost, "/v1/chat/completions", nil)
+		r.RemoteAddr = "192.168.1.101:9"
+		for k, v := range hdr {
+			r.Header.Set(k, v)
+		}
+		return deriveStickySessionKey(r, "zai_glm-5.4", body, body)
+	}
+
+	// DSH：同 session 同键，不同 session 不同键
+	d1 := key(map[string]string{"X-Deepseek-Harness-Session-Id": "ses-1", "X-Deepseek-Harness-User-Id": "u1"})
+	d2 := key(map[string]string{"X-Deepseek-Harness-Session-Id": "ses-1", "X-Deepseek-Harness-User-Id": "u1"})
+	d3 := key(map[string]string{"X-Deepseek-Harness-Session-Id": "ses-2", "X-Deepseek-Harness-User-Id": "u1"})
+	if d1 != d2 {
+		t.Fatalf("DSH 同 session 应同键: %q vs %q", d1, d2)
+	}
+	if d1 == d3 {
+		t.Fatalf("DSH 不同 session 应不同键: %q", d1)
+	}
+
+	// Codex session_id（头）
+	c1 := key(map[string]string{"Originator": "codex_cli_rs", "session_id": "conv-a"})
+	c2 := key(map[string]string{"Originator": "codex_cli_rs", "session_id": "conv-b"})
+	if c1 == c2 {
+		t.Fatalf("Codex 不同 session 应不同键: %q", c1)
+	}
+
+	// 酒馆自报实例名隔离：同内容不同实例名 → 不同键
+	s1 := key(map[string]string{"X-Client-Name": "SillyTavern", "X-Channel-Origin": "tavern"})
+	s2 := key(map[string]string{"X-Client-Name": "SillyTavern-B", "X-Channel-Origin": "tavern"})
+	if s1 == s2 {
+		t.Fatalf("不同酒馆实例应不同键: %q", s1)
+	}
+
+	// x-client-request-id（Codex 每轮变化）不得分裂身份
+	r1 := key(map[string]string{"Originator": "codex_cli_rs", "session_id": "conv-a", "X-Client-Request-Id": "req-1"})
+	r2 := key(map[string]string{"Originator": "codex_cli_rs", "session_id": "conv-a", "X-Client-Request-Id": "req-2"})
+	if r1 != r2 {
+		t.Fatalf("x-client-request-id 不应影响粘性键: %q vs %q", r1, r2)
+	}
+
+	// 短标签
+	mk := func(hdr map[string]string) *http.Request {
+		r := httptest.NewRequest(http.MethodPost, "/", nil)
+		r.RemoteAddr = "192.168.1.2:1"
+		for k, v := range hdr {
+			r.Header.Set(k, v)
+		}
+		return r
+	}
+	if lab := clientShortLabel(mk(map[string]string{
+		"X-Client-Name": "SillyTavern", "X-Client-Version": "1.19.0",
+	})); lab != "ST/1.19" {
+		t.Fatalf("酒馆短标签 = %q, want ST/1.19", lab)
+	}
+	if lab := clientShortLabel(mk(map[string]string{"X-Deepseek-Harness-Session-Id": "ses-xyz"})); lab != "DSH" {
+		t.Fatalf("DSH 短标签 = %q, want DSH", lab)
+	}
+	if lab := clientShortLabel(mk(map[string]string{"Originator": "codex_cli_rs"})); lab != "Codex" {
+		t.Fatalf("Codex 短标签 = %q, want Codex", lab)
+	}
+}
