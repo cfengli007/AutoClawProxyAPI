@@ -142,7 +142,9 @@ func realClientIP(r *http.Request) string {
 //
 //	DSH(DeepSeek Harness): x-deepseek-harness-user-id / x-deepseek-harness-session-id
 //	  （dsh-model-controls 插件可把 UA 改成 Claude Code/Codex/自定义，故头优先）
-//	Codex:                 originator: codex_cli_rs、session_id、chatgpt-account-id
+//	Codex:                 originator（codex_cli_rs / codex_exec / codex_tui / codex_vscode /
+//	  codex_app_server，随运行形态变化）、thread-id、session-id、x-codex-turn-metadata；
+//	  审查是子代理：x-openai-subagent: review，有独立的 thread-id
 //	OpenCode:              x-opencode-session-id / x-opencode-session
 //	Claude Code:           x-claude-code-session-id、x-app: cli
 //	Goose:                 agent-session-id（不发 UA）
@@ -172,7 +174,7 @@ func clientKind(r *http.Request) string {
 		strings.TrimSpace(r.Header.Get("X-Deepseek-Harness-Session-Id")) != "" {
 		return "DSH"
 	}
-	if strings.EqualFold(strings.TrimSpace(r.Header.Get("Originator")), "codex_cli_rs") {
+	if isCodexRequest(r) {
 		return "Codex"
 	}
 	if strings.TrimSpace(r.Header.Get("X-Opencode-Session-Id")) != "" ||
@@ -200,7 +202,7 @@ func clientKind(r *http.Request) string {
 	case hasConv:
 		// 有会话头但 UA 不是 WorkBuddy：多半是同协议其它宿主，仍按 WorkBuddy 协议族
 		return "WB协议"
-	case strings.Contains(ua, "codex_cli_rs"), strings.Contains(ua, "codex_exec"), strings.Contains(ua, "codex-tui"):
+	case isCodexUA(ua):
 		return "Codex"
 	case strings.Contains(ua, "claude-cli/0."), strings.Contains(ua, "qwen"):
 		// Qwen Code 在 Anthropic 兼容接口上仿冒 claude-cli/0.x（真 CC 是 2.x）
@@ -248,6 +250,57 @@ func clientKind(r *http.Request) string {
 	}
 }
 
+// isCodexUA 判断 UA 是否为 Codex。实测（codex-cli 0.174.0）：
+//
+//	codex_exec/0.174.0-alpha.17 (Windows 10.0.26300; x86_64) dumb (codex_exec; 0.174.0-alpha.17)
+//
+// 运行形态前缀随入口变化：codex_cli_rs / codex_exec / codex_tui / codex_vscode /
+// codex_app_server 等，所以按「codex_ 前缀 + 产品名 token」匹配，不写死某一个。
+func isCodexUA(ua string) bool {
+	if !strings.HasPrefix(ua, "codex") {
+		return false
+	}
+	for _, tok := range []string{"codex_cli_rs", "codex_exec", "codex_tui", "codex_vscode",
+		"codex_app_server", "codex-tui", "codex_desktop"} {
+		if strings.Contains(ua, tok) {
+			return true
+		}
+	}
+	return false
+}
+
+// isCodexRequest 按 Codex 专有头判定（originator 取值随运行形态变化：
+// codex_cli_rs / codex_exec / codex_tui / codex_vscode / codex_app_server …）。
+// x-codex-turn-metadata、x-codex-window-id 是 Codex 独有的头。
+func isCodexRequest(r *http.Request) bool {
+	originator := strings.ToLower(strings.TrimSpace(r.Header.Get("Originator")))
+	if strings.HasPrefix(originator, "codex_") || strings.HasPrefix(originator, "codex-") {
+		return true
+	}
+	for _, h := range []string{"X-Codex-Turn-Metadata", "X-Codex-Window-Id", "X-Codex-Turn-State"} {
+		if strings.TrimSpace(r.Header.Get(h)) != "" {
+			return true
+		}
+	}
+	return false
+}
+
+// codexThreadID 返回 Codex 的线程 ID（粘性键用），没有线程 ID 时回退到会话 ID。
+// 实测：session-id（会话）与 thread-id（线程）是两个不同值；审查是子代理
+// （x-openai-subagent: review），拥有自己的 thread-id。同一会话里主线程与审查线程
+// 若共用会话键会绑到同一账号互抢，所以优先用 thread-id。
+// 注意 x-client-request-id 实测等于 thread-id，但不依赖它（每轮请求类头可能变化）。
+func codexThreadID(r *http.Request) string {
+	if v := strings.TrimSpace(r.Header.Get("Thread-Id")); v != "" {
+		return v
+	}
+	// Go 的 Header.Get 不区分大小写，但区分连字符/下划线：老版本用 session_id
+	if v := strings.TrimSpace(r.Header.Get("Session-Id")); v != "" {
+		return v
+	}
+	return strings.TrimSpace(r.Header.Get("Session_id"))
+}
+
 // normalizeClientName 归一化自报客户端名（x-client-name / x-channel-origin）。
 func normalizeClientName(name string) string {
 	n := strings.ToLower(strings.TrimSpace(name))
@@ -275,21 +328,26 @@ func normalizeClientName(name string) string {
 }
 
 // callerSessionID 提取客户端会话标识（跨请求稳定 → 每个对话绑自己的账号）。
-// 返回 (来源标签, 值)。注意：X-Conversation-Request-Id / x-client-request-id
-// 每轮都变，只做追踪，故意不收。
+// 返回 (来源标签, 值)。注意：X-Conversation-Request-Id 每轮都变，只做追踪，故意不收。
 func callerSessionID(r *http.Request) (string, string) {
 	if r == nil {
 		return "", ""
 	}
+	if !isCodexRequest(r) {
+		if v := strings.TrimSpace(r.Header.Get("X-Conversation-Id")); v != "" {
+			return "conv", v // WorkBuddy
+		}
+	}
+	if v := codexThreadID(r); v != "" && isCodexRequest(r) {
+		return "codex", v // Codex：按线程绑定（主线程/审查线程各一个）
+	}
 	pairs := []struct{ header, tag string }{
-		{"X-Conversation-Id", "conv"},              // WorkBuddy
-		{"X-Session-Id", "sid"},                    // 通用 / Crush
-		{"X-Deepseek-Harness-Session-Id", "dsh"},   // DSH
-		{"X-Opencode-Session-Id", "oc"},            // OpenCode
-		{"X-Opencode-Session", "oc"},               // OpenCode（旧名）/ 酒馆扩展
-		{"session_id", "codex"},                    // Codex（头）
-		{"Agent-Session-Id", "goose"},              // Goose
-		{"X-Claude-Code-Session-Id", "cc"},         // Claude Code
+		{"X-Deepseek-Harness-Session-Id", "dsh"}, // DSH
+		{"X-Opencode-Session-Id", "oc"},          // OpenCode
+		{"X-Opencode-Session", "oc"},             // OpenCode（旧名）/ 酒馆扩展
+		{"Agent-Session-Id", "goose"},            // Goose
+		{"X-Claude-Code-Session-Id", "cc"},       // Claude Code
+		{"X-Session-Id", "sid"},                  // 通用 / Crush
 	}
 	for _, p := range pairs {
 		if v := strings.TrimSpace(r.Header.Get(p.header)); v != "" {
@@ -336,24 +394,31 @@ func shortVersion(v string) string {
 // clientShortLabel 给分配链用的短标签：WB#5e32b6 / ST/1.19 / Codex / DSH。
 func clientShortLabel(r *http.Request) string {
 	kind := clientKind(r)
-	if kind == "WorkBuddy" || kind == "WB协议" {
-		cid := strings.TrimSpace(r.Header.Get("X-Conversation-Id"))
-		if len(cid) > 8 {
-			cid = cid[:8]
-		}
-		if cid == "" {
-			return "WB"
-		}
-		return "WB#" + cid
-	}
 	short := kind
 	if s, ok := clientKindShort[kind]; ok {
 		short = s
+	}
+	// 会话 ID：所有带会话标识的客户端都显示（WB#5e32b6f4 / Codex#01a260c2 / DSH#…），
+	// 这样面板上一眼能看出「带了会话标识」以及「哪些请求属于同一对话」。
+	if _, id := callerSessionID(r); id != "" {
+		short += "#" + shortSessionID(id)
+	}
+	// Codex 审查是子代理线程：单独标出（Codex#01a260c2·审查）
+	if sub := strings.ToLower(strings.TrimSpace(r.Header.Get("X-Openai-Subagent"))); sub != "" {
+		short += "·" + sub
 	}
 	if v := strings.TrimSpace(r.Header.Get("X-Client-Version")); v != "" {
 		short += "/" + shortVersion(v)
 	}
 	return short
+}
+
+// shortSessionID 取会话 ID 的前 8 位（UUIDv7 前 8 位即可区分，且随时间有序）。
+func shortSessionID(id string) string {
+	if len(id) > 8 {
+		return id[:8]
+	}
+	return id
 }
 
 // callerIdentity 标识「谁在发起对话」，用于粘性键隔离——不同对话/进程不抢同一账号。

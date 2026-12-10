@@ -711,10 +711,87 @@ func TestCallerSessionIDHeaders(t *testing.T) {
 	})); lab != "ST/1.19" {
 		t.Fatalf("酒馆短标签 = %q, want ST/1.19", lab)
 	}
-	if lab := clientShortLabel(mk(map[string]string{"X-Deepseek-Harness-Session-Id": "ses-xyz"})); lab != "DSH" {
-		t.Fatalf("DSH 短标签 = %q, want DSH", lab)
+	// 带会话标识的客户端，短标签都显示 #会话ID（面板上能看出「带了会话标识」）
+	if lab := clientShortLabel(mk(map[string]string{"X-Deepseek-Harness-Session-Id": "ses-xyz"})); lab != "DSH#ses-xyz" {
+		t.Fatalf("DSH 短标签 = %q, want DSH#ses-xyz", lab)
 	}
+	// 只有 originator、没有任何会话标识时不带 #
 	if lab := clientShortLabel(mk(map[string]string{"Originator": "codex_cli_rs"})); lab != "Codex" {
 		t.Fatalf("Codex 短标签 = %q, want Codex", lab)
+	}
+}
+
+// TestCodexRealFingerprint 用本机 codex-cli 0.174.0 实测捕获的请求头回归：
+// exec 与 review 的 originator 都是 codex_exec（不是文档里的 codex_cli_rs），
+// 会话头是 session-id（连字符），审查带 x-openai-subagent 且线程 ID 独立于会话 ID。
+func TestCodexRealFingerprint(t *testing.T) {
+	const (
+		sess   = "01a260c2-068f-79f3-8455-1b0321d88ae5" // 会话
+		thread = "01a260c2-08d8-72e2-866c-2eb1e5fe4e6d" // 审查线程（与会话不同）
+	)
+	mk := func(extra map[string]string) *http.Request {
+		r := httptest.NewRequest(http.MethodPost, "/v1/responses", nil)
+		r.RemoteAddr = "192.168.1.2:5555"
+		// 以下为实测原样（Authorization 脱敏）
+		for k, v := range map[string]string{
+			"Originator":        "codex_exec",
+			"User-Agent":        "codex_exec/0.174.0-alpha.17 (Windows 10.0.26300; x86_64) dumb (codex_exec; 0.174.0-alpha.17)",
+			"X-Codex-Window-Id": thread + ":0",
+			"Session-Id":        sess,
+			"Thread-Id":         thread,
+			"X-Client-Request-Id": thread,
+		} {
+			r.Header.Set(k, v)
+		}
+		for k, v := range extra {
+			r.Header.Set(k, v)
+		}
+		return r
+	}
+
+	// 归类：必须是 Codex，不能落到 other
+	if k := clientKind(mk(nil)); k != "Codex" {
+		t.Fatalf("实测 Codex 请求被识别为 %q, want Codex", k)
+	}
+	// 各运行形态的 originator / UA 都要认
+	for _, originator := range []string{"codex_cli_rs", "codex_exec", "codex_tui", "codex_vscode", "codex_app_server"} {
+		r := mk(map[string]string{"Originator": originator})
+		if k := clientKind(r); k != "Codex" {
+			t.Errorf("originator=%s 识别为 %q", originator, k)
+		}
+	}
+	for _, ua := range []string{
+		"codex_exec/0.174.0-alpha.17 (Windows 10.0.26300; x86_64) dumb (codex_exec; 0.174.0-alpha.17)",
+		"codex_cli_rs/0.38.0 (windows 11; x86_64) WindowsTerminal",
+		"codex_tui/0.174.0 (Windows; x86_64) WindowsTerminal",
+	} {
+		if !isCodexUA(strings.ToLower(ua)) {
+			t.Errorf("UA 未识别为 Codex: %s", ua)
+		}
+	}
+
+	// 会话键用 thread-id：审查线程与会话主线程不能绑同一账号
+	_, got := callerSessionID(mk(nil))
+	if got != thread {
+		t.Fatalf("Codex 会话键应取 thread-id, got %q", got)
+	}
+	body := []byte(`{"model":"zai_auto","input":[]}`)
+	reviewKey := deriveStickySessionKey(mk(map[string]string{"X-Openai-Subagent": "review"}), "zai_auto", body, body)
+	mainKey := deriveStickySessionKey(mk(map[string]string{"Thread-Id": sess}), "zai_auto", body, body)
+	if reviewKey == mainKey {
+		t.Fatal("审查线程与主线程必须得到不同的粘性键（否则互抢账号）")
+	}
+
+	// 短标签带线程 ID；审查请求有标记
+	if lab := clientShortLabel(mk(nil)); lab != "Codex#"+thread[:8] {
+		t.Errorf("短标签 = %q, want Codex#%s", lab, thread[:8])
+	}
+	if lab := clientShortLabel(mk(map[string]string{"X-Openai-Subagent": "review"})); lab != "Codex#"+thread[:8]+"·review" {
+		t.Errorf("审查短标签 = %q", lab)
+	}
+	// 只有老式 session_id（下划线）也能取到会话
+	old := mk(map[string]string{"Thread-Id": "", "Session-Id": "", "session_id": "legacy-sess"})
+	if _, got := callerSessionID(old); got != "legacy-sess" {
+		t.Errorf("老式 session_id 未识别, got %q", got)
 	}
 }
