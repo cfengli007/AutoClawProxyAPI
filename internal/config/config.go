@@ -153,7 +153,7 @@ func RescaleProbeEveryN(n, oldSec, newSec int) int {
 		scaled = minN
 	}
 	return scaled
-
+}
 
 // ProxyConfig 保留用于兼容迁移旧版静态代理配置，运行期统一由代理池管理。
 type ProxyConfig struct {
