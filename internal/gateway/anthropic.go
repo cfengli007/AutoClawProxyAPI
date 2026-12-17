@@ -7,6 +7,7 @@ import (
 
 	"autoclaw2api/internal/protocol"
 	"autoclaw2api/internal/translator"
+	"autoclaw2api/internal/usage"
 )
 
 // handleAnthropicMessages 实现 Anthropic Messages API（POST /v1/messages），可直接接入 Claude Code 等客户端。
@@ -30,12 +31,13 @@ func (s *Server) handleAnthropicMessages(w http.ResponseWriter, r *http.Request)
 	stickyKey := deriveStickySessionKey(r, model, rawBody, chatBody)
 
 	if stream {
-		resp, _, err := s.executeChatStreamWithFailover(r.Context(), clientDisplay(r), model, chatBody, stickyKey)
+		resp, usedAcc, err := s.executeChatStreamWithFailover(r.Context(), clientDisplay(r), model, chatBody, stickyKey)
 		if err != nil {
 			writeAnthropicUpstreamError(w, err)
 			return
 		}
-		defer func() { _ = resp.Body.Close() }()
+		sniffBody := s.wrapStreamForUsage(resp.Body, model, usedAcc, usage.ProtocolAnthropic)
+		defer func() { _ = sniffBody.Close() }()
 
 		w.Header().Set("Content-Type", "text/event-stream; charset=utf-8")
 		w.Header().Set("Cache-Control", "no-cache")
@@ -45,7 +47,7 @@ func (s *Server) handleAnthropicMessages(w http.ResponseWriter, r *http.Request)
 
 		flusher, _ := w.(http.Flusher)
 		conv := translator.NewAnthropicStreamConverter(model)
-		scanSSEData(resp.Body, func(data []byte) bool {
+		scanSSEData(sniffBody, func(data []byte) bool {
 			for _, frame := range conv.ProcessSSEData(data) {
 				if _, err := w.Write(frame); err != nil {
 					return false
@@ -67,12 +69,13 @@ func (s *Server) handleAnthropicMessages(w http.ResponseWriter, r *http.Request)
 
 	w.Header().Set("Content-Type", "application/json; charset=utf-8")
 	hb := startJSONHeartbeat(w)
-	payload, _, err := s.executeChatWithFailover(r.Context(), clientDisplay(r), model, chatBody, stickyKey)
+	payload, usedAcc, err := s.executeChatWithFailover(r.Context(), clientDisplay(r), model, chatBody, stickyKey)
 	hb.Stop()
 	if err != nil {
 		writeAnthropicUpstreamError(w, err)
 		return
 	}
+	s.recordNonStreamUsage(payload, model, usedAcc, usage.ProtocolAnthropic)
 	converted, err := translator.OpenAIToAnthropicResponse(payload, model)
 	if err != nil {
 		writeAnthropicError(w, http.StatusBadGateway, "api_error", "转换 Anthropic 响应失败: "+err.Error())

@@ -192,12 +192,15 @@ func (e *Engine) Start(ctx context.Context) {
 		go e.healer.TriggerByProbe(ctx, gen)
 	})
 
-	// 启动后异步预热：实时同步双区模型目录并拉取一次余额
+	// 启动后异步预热：实时同步双区模型目录并拉取一次余额。
+	// 国际区出口可能走自带 mihomo 代理桥，其子进程在 Start 中异步拉起，
+	// 预热同步可能抢在代理端口监听之前而连接被拒；失败时短间隔重试，
+	// 避免国际模型目录要等 30 分钟周期同步才恢复。
 	go func() {
-		warmupCtx, cancel := context.WithTimeout(ctx, 45*time.Second)
+		e.warmupModelsWithRetry(ctx)
+		balCtx, cancel := context.WithTimeout(ctx, 45*time.Second)
 		defer cancel()
-		_ = e.router.RefreshAllModels(warmupCtx)
-		e.RefreshAllBalancesWithTrigger(warmupCtx, "startup")
+		e.RefreshAllBalancesWithTrigger(balCtx, "startup")
 	}()
 
 	go func() {
@@ -236,6 +239,53 @@ func (e *Engine) Start(ctx context.Context) {
 			}
 		}
 	}()
+}
+
+// startupModelSyncRetryDelays 是启动预热模型同步失败后的重试间隔（不含首次尝试）。
+var startupModelSyncRetryDelays = []time.Duration{
+	3 * time.Second,
+	6 * time.Second,
+	12 * time.Second,
+	20 * time.Second,
+	30 * time.Second,
+}
+
+// modelSyncIncomplete 判断双区模型同步是否仍有区域未完成：
+// 有可用账号但目录为空或最近一次同步报错的区域视为未完成，需要重试。
+func modelSyncIncomplete(statuses map[string]accounts.RegionSyncStatus) bool {
+	for _, st := range statuses {
+		if st.HasAccount && (st.ModelCount == 0 || st.ErrorMessage != "") {
+			return true
+		}
+	}
+	return false
+}
+
+// warmupModelsWithRetry 执行启动预热的模型目录同步，未完成时按退避间隔重试。
+func (e *Engine) warmupModelsWithRetry(ctx context.Context) {
+	for attempt := 0; ; attempt++ {
+		syncCtx, cancel := context.WithTimeout(ctx, 30*time.Second)
+		statuses := e.router.RefreshAllModels(syncCtx)
+		cancel()
+		if !modelSyncIncomplete(statuses) {
+			return
+		}
+		if attempt >= len(startupModelSyncRetryDelays) {
+			if e.logger != nil {
+				e.logger.Warn("Scheduler", "启动预热模型目录同步重试 %d 次仍未完成，等待周期同步恢复", attempt)
+			}
+			return
+		}
+		delay := startupModelSyncRetryDelays[attempt]
+		if e.logger != nil {
+			e.logger.Warn("Scheduler", "启动预热模型目录同步未完成（代理桥可能尚未就绪），%s 后重试（第 %d 次）", delay, attempt+1)
+		}
+		select {
+		case <-ctx.Done():
+			return
+		case <-time.After(delay):
+		}
+	}
 }
 
 func (e *Engine) maybeRunDailyCheckin(ctx context.Context) {
@@ -534,6 +584,7 @@ func (e *Engine) CheckinAccount(ctx context.Context, id, source string) CheckinR
 
 	if outcome.AlreadyCompleted {
 		rec.Status = "already"
+		rec.Points = outcome.Points
 		rec.Message = outcome.Message
 		// 已签时顺带补一次登录活跃上报，确保当日活跃奖励触发
 		if errAct := protocol.ReportLoginActive(ctx, client, baseURL, acc.Cred.AccessToken, acc.Cred.DeviceID); errAct == nil {
@@ -549,6 +600,9 @@ func (e *Engine) CheckinAccount(ctx context.Context, id, source string) CheckinR
 		}
 		// 签到成功后刷新一次余额
 		_, _ = e.RefreshAccountBalanceWithTrigger(ctx, acc.ID, "checkin")
+	} else if outcome.Skipped {
+		rec.Status = "skipped"
+		rec.Message = outcome.Message
 	} else {
 		rec.Status = "failed"
 		rec.Message = outcome.Message

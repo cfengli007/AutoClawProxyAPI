@@ -71,6 +71,9 @@ func AnthropicToOpenAIRequest(raw []byte) (outBody []byte, model string, stream 
 	if v, ok := req["stop_sequences"]; ok && v != nil {
 		out["stop"] = v
 	}
+	if v, ok := req["thinking"]; ok && v != nil {
+		out["thinking"] = v
+	}
 
 	// 3. 转换 tools 定义
 	if rawTools, ok := req["tools"].([]any); ok && len(rawTools) > 0 {

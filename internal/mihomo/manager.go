@@ -262,6 +262,15 @@ func (m *Manager) saveStateLocked() error {
 
 // Start 启动 mihomo 代理桥后台守护（如果已存在内核且配置了订阅则自动拉起进程并启动定时测速协程）。
 func (m *Manager) Start(ctx context.Context) {
+	// Android 端用户通常直接使用手机系统 VPN（Clash / v2rayNG）或代理池/直连，
+	// 跳过桌面 mihomo 二进制探测与子进程拉起，避免阻塞或报错。
+	if runtime.GOOS == "android" {
+		if m.logger != nil {
+			m.logger.Info("Mihomo", "Android 端已自动跳过桌面 mihomo 内核守护，可直接复用系统 VPN 或代理池/直连")
+		}
+		return
+	}
+
 	binPath, found := DetectBinary(m.baseDir)
 	if m.logger != nil {
 		if found {
@@ -361,6 +370,9 @@ func (m *Manager) Stop() {
 
 // IsRunning 检测 mihomo 控制端口是否正常响应。
 func (m *Manager) IsRunning() bool {
+	if runtime.GOOS == "android" {
+		return false
+	}
 	m.mu.RLock()
 	ctl := m.state.Controller
 	secret := m.state.Secret
@@ -487,6 +499,9 @@ func (m *Manager) DownloadState() DownloadState {
 
 // StartDownload 在后台协程发起 mihomo 内核一键在线下载（国内镜像优先，GitHub 直连兜底）。
 func (m *Manager) StartDownload() (DownloadState, error) {
+	if runtime.GOOS == "android" {
+		return m.DownloadState(), errors.New("Android 端无需桌面 mihomo 内核，请直接使用手机系统 VPN（如 Clash / v2rayNG）或代理池/直连")
+	}
 	ver := ResolveVersion()
 	mirrorURL, directURL, asset, archiveType, err := BuildDownloadURLs(runtime.GOOS, runtime.GOARCH, ver, m.mirrorPrefix, m.githubBase)
 	if err != nil {
@@ -648,6 +663,9 @@ func (m *Manager) UpdateConfig(ctx context.Context, enabled *bool, subs []string
 
 // RefreshSubscriptions 写入配置并重启单 mihomo 进程，拉取全部机场订阅节点、过滤假节点、生成 PUB-<端口> 组与本地 mixed 监听器并触发测速。
 func (m *Manager) RefreshSubscriptions(ctx context.Context) (Snapshot, error) {
+	if runtime.GOOS == "android" {
+		return m.Snapshot(), errors.New("Android 端不支持桌面 mihomo 订阅桥，请直接使用手机系统 VPN 或手动导入 HTTP/SOCKS5 代理节点")
+	}
 	if _, found := DetectBinary(m.baseDir); !found {
 		return m.Snapshot(), fmt.Errorf("未检测到 %s 内核，请先点击「一键下载 mihomo 内核」", BinaryName(runtime.GOOS))
 	}

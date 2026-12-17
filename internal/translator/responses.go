@@ -62,6 +62,15 @@ func ResponsesToOpenAIRequest(raw []byte) (outBody []byte, model string, stream 
 	if v, ok := req["top_p"]; ok && v != nil {
 		out["top_p"] = v
 	}
+	if v, ok := req["reasoning"]; ok && v != nil {
+		out["reasoning"] = v
+	}
+	if v, ok := req["reasoning_effort"]; ok && v != nil {
+		out["reasoning_effort"] = v
+	}
+	if v, ok := req["thinking"]; ok && v != nil {
+		out["thinking"] = v
+	}
 
 	// 3. 转换 tools（兼容 Responses 扁平 function 定义与标准嵌套定义）
 	if rawTools, ok := req["tools"].([]any); ok && len(rawTools) > 0 {

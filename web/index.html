@@ -2,7 +2,7 @@
 <html lang="zh-CN">
 <head>
 <meta charset="UTF-8">
-<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
 <title>AutoClaw2API · ~/gateway 控制台</title>
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;700&family=Noto+Sans+SC:wght@400;700&display=swap">
 <style>
@@ -13,6 +13,7 @@
   --border:#1f3329;
   --dash:#253d31;
   --green:#3ddc84;
+  --green-rgb:61,220,132;
   --green-dark:#2aa866;
   --green-deep:#1f8a52;
   --dim:#5a7a68;
@@ -23,6 +24,7 @@
   --scroll-track:#080e0c;
   --scroll-thumb:#1f3b2e;
   --scroll-thumb-hover:#3ddc84;
+  --ease:cubic-bezier(.22,1,.36,1);
 }
 *{
   margin:0;
@@ -336,18 +338,28 @@ footer{
   text-align:center;
 }
 
-/* 弹窗与认证门禁遮罩 */
+/* 弹窗与认证门禁遮罩（平滑淡入淡出 + 卡片微缩放弹入） */
 .modal-mask{
   position:fixed;
   inset:0;
   background:rgba(0,0,0,.74);
-  display:none;
+  backdrop-filter:blur(3px);
+  -webkit-backdrop-filter:blur(3px);
+  display:flex;
   align-items:center;
   justify-content:center;
   z-index:200;
   padding:16px;
+  opacity:0;
+  visibility:hidden;
+  pointer-events:none;
+  transition:opacity 240ms var(--ease),visibility 240ms var(--ease);
 }
-.modal-mask.open{display:flex}
+.modal-mask.open{
+  opacity:1;
+  visibility:visible;
+  pointer-events:auto;
+}
 .modal{
   width:100%;
   max-width:660px;
@@ -356,8 +368,15 @@ footer{
   background:var(--panel);
   border:1px solid var(--green);
   border-radius:8px;
-  box-shadow:0 18px 60px rgba(0,0,0,.72);
+  box-shadow:0 18px 60px rgba(0,0,0,.72),0 0 24px rgba(var(--green-rgb),.12);
   padding:18px 20px;
+  opacity:0;
+  transform:translate3d(0,12px,0) scale(.96);
+  transition:transform 280ms var(--ease),opacity 240ms var(--ease),background-color 300ms var(--ease),border-color 300ms var(--ease);
+}
+.modal-mask.open .modal{
+  opacity:1;
+  transform:translate3d(0,0,0) scale(1);
 }
 .modal-head{
   display:flex;
@@ -378,29 +397,46 @@ footer{
   padding:5px 10px;
   border-radius:4px;
   cursor:pointer;
+  transition:border-color 200ms var(--ease),color 200ms var(--ease),background-color 200ms var(--ease),transform 160ms var(--ease);
 }
-.tabs-sm button.active{border-color:var(--green);color:var(--green);font-weight:700}
+.tabs-sm button:active{transform:scale(.97)}
+.tabs-sm button.active{border-color:var(--green);color:var(--green);font-weight:700;background:rgba(var(--green-rgb),.12)}
 
 /* 首次初始化面板密码 / 登录门禁 */
 .auth-gate{
   position:fixed;
   inset:0;
   background:rgba(8,13,11,.94);
-  display:none;
+  display:flex;
   align-items:center;
   justify-content:center;
   z-index:400;
   padding:16px;
+  opacity:0;
+  visibility:hidden;
+  pointer-events:none;
+  transition:opacity 240ms var(--ease),visibility 240ms var(--ease);
 }
-.auth-gate.open{display:flex}
+.auth-gate.open{
+  opacity:1;
+  visibility:visible;
+  pointer-events:auto;
+}
 .auth-card{
   width:100%;
   max-width:460px;
   background:var(--panel);
   border:1px solid var(--green);
   border-radius:10px;
-  box-shadow:0 24px 70px rgba(0,0,0,.75);
+  box-shadow:0 24px 70px rgba(0,0,0,.75),0 0 28px rgba(var(--green-rgb),.14);
   overflow:hidden;
+  opacity:0;
+  transform:translate3d(0,14px,0) scale(.96);
+  transition:transform 300ms var(--ease),opacity 240ms var(--ease);
+}
+.auth-gate.open .auth-card{
+  opacity:1;
+  transform:translate3d(0,0,0) scale(1);
 }
 .auth-card-body{padding:20px 22px 24px}
 
@@ -411,20 +447,859 @@ footer{
   background:#101d17;
   border:1px solid var(--green);
   color:var(--txt);
-  padding:10px 14px;
+  padding:10px 14px 12px;
   border-radius:6px;
   font-size:12.5px;
   z-index:600;
-  display:none;
   max-width:440px;
-  box-shadow:0 10px 30px rgba(0,0,0,.55);
+  overflow:hidden;
+  box-shadow:0 12px 32px rgba(0,0,0,.58),0 0 18px rgba(var(--green-rgb),.16);
+  opacity:0;
+  visibility:hidden;
+  pointer-events:none;
+  transform:translate3d(0,16px,0) scale(.97);
+  transition:opacity 240ms var(--ease),transform 280ms var(--ease),visibility 240ms var(--ease),border-color 220ms var(--ease);
 }
-.toast.show{display:block}
-.toast.error{border-color:var(--red);color:var(--red)}
+.toast.show{
+  opacity:1;
+  visibility:visible;
+  pointer-events:auto;
+  transform:translate3d(0,0,0) scale(1);
+}
+.toast.error{border-color:var(--red);color:var(--red);box-shadow:0 12px 32px rgba(0,0,0,.58),0 0 18px rgba(255,107,107,.18)}
+.toast-bar{
+  position:absolute;
+  left:0;
+  right:0;
+  bottom:0;
+  height:2px;
+  background:var(--green);
+  transform-origin:left center;
+  transform:scaleX(0);
+  opacity:.9;
+}
+.toast.error .toast-bar{background:var(--red)}
+.toast.show .toast-bar.running{
+  animation:toastCountdown var(--toast-ms,3800ms) linear forwards;
+}
+@keyframes toastCountdown{
+  from{transform:scaleX(1)}
+  to{transform:scaleX(0)}
+}
 
-@media(max-width:680px){
-  .screen{padding:14px 12px 20px}
-  .titlebar .right{width:100%;margin-left:0}
+/* 复选框高对比度增强 */
+input[type="checkbox"]{
+  accent-color:var(--green);
+  flex-shrink:0;
+  width:15px;
+  height:15px;
+  cursor:pointer;
+}
+.android-only-tip{
+  display:none;
+  margin-bottom:10px;
+  padding:9px 11px;
+  border-radius:6px;
+  background:rgba(77,208,225,.09);
+  border:1px solid rgba(77,208,225,.42);
+  color:var(--cyan);
+  font-size:12px;
+  line-height:1.55;
+}
+body.is-android-app .android-only-tip{display:block}
+
+/* 移动端底部固定 App 导航栏与更多抽屉（桌面端 > 768px 隐藏） */
+.mobile-bottom-nav,
+.mobile-more-mask{display:none}
+
+@media(max-width:768px){
+  html,body{
+    max-width:100%;
+    overflow-x:hidden;
+    -webkit-text-size-adjust:100%;
+  }
+  body{font-size:13px}
+  .wrap,.term,.screen,.panel-section,.box,.card,.field,.toolbar,.modal,.modal-head,.auth-card,.table-wrap{
+    max-width:100%;
+    min-width:0;
+  }
+  .wrap{
+    margin:0;
+    padding:0;
+  }
+  .term{
+    border:none;
+    border-radius:0;
+    box-shadow:none;
+    background:var(--bg);
+  }
+  /* 隐藏桌面端套娃顶栏、大字 Banner、终端命令行与底部状态条 */
+  .term > .titlebar,
+  .banner-box,
+  .desktop-shell-prompt,
+  .nav,
+  .cli-shell,
+  .statusbar,
+  footer{
+    display:none !important;
+  }
+  .screen{
+    padding:10px 10px calc(78px + env(safe-area-inset-bottom, 0px));
+    min-height:100vh;
+  }
+  .grid{
+    grid-template-columns:repeat(2,minmax(0,1fr));
+    gap:8px;
+    margin:6px 0 12px;
+  }
+  .card{padding:10px 11px}
+  .card .v{font-size:17px}
+  .box{
+    padding:12px 11px;
+    margin:10px 0;
+  }
+  .box-title{
+    font-size:13.5px;
+    gap:6px;
+  }
+  .form-grid{
+    grid-template-columns:minmax(0,1fr);
+    gap:10px;
+  }
+  .toolbar{gap:6px}
+  .toolbar > .dim[style*="margin-left:auto"]{
+    margin-left:0 !important;
+    width:100%;
+  }
+  input[type="text"],input[type="password"],input[type="number"],input[type="time"],select,textarea{
+    min-width:0 !important;
+    max-width:100%;
+    width:100%;
+    font-size:13px;
+  }
+  .btn{
+    padding:6px 10px;
+    font-size:12px;
+    line-height:1.35;
+    color:var(--txt);
+    background:var(--panel2);
+    border-color:var(--border);
+  }
+  .btn.primary{
+    background:rgba(61,220,132,.18);
+    border-color:var(--green);
+    color:var(--green);
+  }
+  .btn.warn{
+    background:rgba(255,200,87,.12);
+    border-color:rgba(255,200,87,.65);
+    color:var(--amber);
+  }
+  .btn.danger{
+    background:rgba(255,107,107,.14);
+    border-color:rgba(255,107,107,.65);
+    color:var(--red);
+  }
+  /* 强制长 URL、API Key、节点地址、日志自动换行，杜绝撑出右边界 */
+  .ln,.dim,.card .sub,.mono-key,.log-line,pre.code,#epChat,#epResp,#epAnth,#epModels,#curlSample{
+    word-break:break-all;
+    overflow-wrap:anywhere;
+  }
+  pre.code{
+    white-space:pre-wrap;
+    font-size:11.5px;
+    padding:8px 10px;
+  }
+  .table-wrap{
+    overflow-x:auto;
+    -webkit-overflow-scrolling:touch;
+  }
+  table.data{font-size:12px}
+  table.data th,table.data td{padding:6px 8px 6px 0}
+  /* 登录门禁移动端适配 */
+  .auth-gate{padding:12px}
+  .auth-card .titlebar{padding:9px 12px}
+  .auth-card-body{padding:14px 14px 18px}
+  /* 全部 8 个弹窗手机端约束：限高可滚动 + 吸顶关闭栏 + 高对比度按钮 */
+  .modal-mask{
+    padding:10px;
+    align-items:center;
+    z-index:300;
+  }
+  .modal{
+    width:100% !important;
+    max-width:100% !important;
+    max-height:86vh !important;
+    overflow-y:auto;
+    -webkit-overflow-scrolling:touch;
+    padding:14px;
+    border-radius:10px;
+  }
+  .modal-head{
+    position:sticky;
+    top:-14px;
+    z-index:10;
+    background:var(--panel);
+    margin:-14px -14px 12px;
+    padding:12px 14px 10px;
+    border-bottom:1px dashed var(--dash);
+    gap:8px;
+    flex-wrap:wrap;
+  }
+  .modal-head h3{
+    font-size:14px;
+    line-height:1.35;
+    flex:1;
+    min-width:120px;
+  }
+  .modal-head > .btn:last-child,
+  .modal-head .btn-close-modal{
+    background:rgba(255,107,107,.14);
+    border-color:rgba(255,107,107,.55);
+    color:#ffd2d2;
+    font-weight:700;
+    flex-shrink:0;
+  }
+  .modal .field > div[style*="display:flex"],
+  .modal details > div[style*="display:flex"]{
+    flex-wrap:wrap;
+  }
+  .modal .field > div[style*="display:flex"] > input,
+  .modal details > div[style*="display:flex"] > input{
+    flex:1 1 180px;
+  }
+  .modal .tabs-sm button{
+    flex:1 1 auto;
+    text-align:center;
+    padding:6px 8px;
+  }
+  .toast{
+    left:12px;
+    right:12px;
+    bottom:calc(72px + env(safe-area-inset-bottom, 0px));
+    max-width:none;
+    text-align:center;
+  }
+  /* 固定贴底 5 槽 App 导航栏 */
+  .mobile-bottom-nav{
+    display:grid;
+    grid-template-columns:repeat(5,minmax(0,1fr));
+    position:fixed;
+    left:0;
+    right:0;
+    bottom:0;
+    z-index:180;
+    background:#0d1613;
+    border-top:1px solid var(--border);
+    padding:4px 4px calc(4px + env(safe-area-inset-bottom, 0px));
+    box-shadow:0 -8px 24px rgba(0,0,0,.48);
+  }
+  .mobile-bottom-nav button{
+    background:transparent;
+    border:none;
+    color:var(--dim);
+    font-family:inherit;
+    display:flex;
+    flex-direction:column;
+    align-items:center;
+    justify-content:center;
+    gap:2px;
+    padding:5px 2px;
+    border-radius:6px;
+    cursor:pointer;
+    min-width:0;
+    white-space:nowrap;
+  }
+  .mobile-bottom-nav button svg{
+    width:19px;
+    height:19px;
+    stroke:currentColor;
+    fill:none;
+    stroke-width:1.9;
+    stroke-linecap:round;
+    stroke-linejoin:round;
+    flex-shrink:0;
+  }
+  .mobile-bottom-nav button span{
+    font-size:11px;
+    line-height:1.2;
+    font-weight:600;
+  }
+  .mobile-bottom-nav button.active{
+    color:var(--green);
+    background:rgba(61,220,132,.11);
+  }
+  /* 「更多」底部弹出菜单（平滑淡入 + 抽屉滑入滑出） */
+  .mobile-more-mask{
+    position:fixed;
+    inset:0;
+    z-index:220;
+    background:rgba(0,0,0,.58);
+    backdrop-filter:blur(2px);
+    -webkit-backdrop-filter:blur(2px);
+    display:flex;
+    align-items:flex-end;
+    justify-content:center;
+    padding:0 10px calc(68px + env(safe-area-inset-bottom, 0px));
+    opacity:0;
+    visibility:hidden;
+    pointer-events:none;
+    transition:opacity 240ms var(--ease),visibility 240ms var(--ease);
+  }
+  .mobile-more-mask.open{
+    opacity:1;
+    visibility:visible;
+    pointer-events:auto;
+  }
+  .mobile-more-sheet{
+    width:100%;
+    max-width:460px;
+    background:var(--panel);
+    border:1px solid var(--green);
+    border-radius:10px;
+    padding:12px;
+    box-shadow:0 16px 40px rgba(0,0,0,.65);
+    opacity:0;
+    transform:translate3d(0,32px,0);
+    transition:transform 280ms var(--ease),opacity 240ms var(--ease);
+  }
+  .mobile-more-mask.open .mobile-more-sheet{
+    opacity:1;
+    transform:translate3d(0,0,0);
+  }
+  .mobile-more-head{
+    display:flex;
+    align-items:center;
+    justify-content:space-between;
+    padding-bottom:8px;
+    margin-bottom:10px;
+    border-bottom:1px dashed var(--dash);
+    color:var(--green);
+    font-size:13px;
+    font-weight:700;
+  }
+  .mobile-more-grid{
+    display:grid;
+    grid-template-columns:repeat(2,minmax(0,1fr));
+    gap:8px;
+    margin-bottom:10px;
+  }
+  .mobile-more-grid button{
+    background:var(--panel2);
+    border:1px solid var(--border);
+    color:var(--txt);
+    font-family:inherit;
+    font-size:12.5px;
+    font-weight:600;
+    padding:10px 6px;
+    border-radius:6px;
+    cursor:pointer;
+  }
+  .mobile-more-grid button.active{
+    border-color:var(--green);
+    color:var(--green);
+    background:rgba(61,220,132,.14);
+  }
+  .mobile-more-actions{
+    display:flex;
+    align-items:center;
+    justify-content:space-between;
+    gap:8px;
+    flex-wrap:wrap;
+    padding-top:8px;
+    border-top:1px dashed var(--dash);
+  }
+}
+
+/* Android WebView 内嵌环境（即便横屏 >768px 也始终保持无双顶栏 App 形态） */
+body.is-android-app .term > .titlebar,
+body.is-android-app .banner-box,
+body.is-android-app .desktop-shell-prompt,
+body.is-android-app .cli-shell,
+body.is-android-app .statusbar,
+body.is-android-app footer{
+  display:none !important;
+}
+body.is-android-app .wrap{margin:0;padding:0;max-width:100%}
+body.is-android-app .term{border:none;border-radius:0;box-shadow:none}
+
+/* GitHub Release 新版本提示徽章与移动端横幅 */
+.update-pill{
+  display:inline-flex;
+  align-items:center;
+  gap:6px;
+  background:rgba(255,200,87,.14);
+  border:1px solid var(--amber);
+  color:var(--amber);
+  font-family:inherit;
+  font-size:11.5px;
+  font-weight:700;
+  padding:2px 9px;
+  border-radius:999px;
+  cursor:pointer;
+  transition:.15s;
+}
+.update-pill:hover{background:var(--amber);color:#08130d}
+.update-dot{
+  width:7px;
+  height:7px;
+  border-radius:50%;
+  background:var(--amber);
+  box-shadow:0 0 8px var(--amber);
+  animation:updPulse 2s ease-in-out infinite;
+  flex-shrink:0;
+}
+@keyframes updPulse{
+  0%,100%{transform:scale(1);opacity:1}
+  50%{transform:scale(1.4);opacity:.45}
+}
+.mobile-update-banner{
+  display:none;
+  align-items:center;
+  justify-content:space-between;
+  gap:10px;
+  background:rgba(255,200,87,.11);
+  border:1px solid rgba(255,200,87,.55);
+  border-radius:6px;
+  padding:9px 12px;
+  margin-bottom:12px;
+  cursor:pointer;
+}
+.mobile-update-banner.show{display:flex}
+.mobile-update-banner-left{display:flex;align-items:center;gap:9px;min-width:0}
+.mobile-update-banner-title{color:var(--amber);font-weight:700;font-size:12.5px}
+.mobile-update-banner-sub{color:var(--txt);font-size:11.5px;opacity:.85}
+.update-notes-box{
+  background:#090e0c;
+  border:1px dashed var(--dash);
+  border-radius:5px;
+  padding:12px;
+  max-height:260px;
+  overflow-y:auto;
+  white-space:pre-wrap;
+  word-break:break-word;
+  font-size:12px;
+  line-height:1.6;
+  color:var(--txt);
+  margin:10px 0 14px;
+}
+
+/* Token 消耗统计模块（终端风视觉统一） */
+.range-seg{
+  display:inline-flex;
+  border:1px solid var(--border);
+  border-radius:5px;
+  overflow:hidden;
+  background:#0a100e;
+}
+.range-seg button{
+  background:transparent;
+  border:none;
+  border-right:1px solid var(--border);
+  color:var(--dim);
+  font-family:inherit;
+  font-size:12px;
+  padding:5px 11px;
+  cursor:pointer;
+  transition:.15s;
+}
+.range-seg button:last-child{border-right:none}
+.range-seg button:hover{color:var(--green)}
+.range-seg button.active{background:rgba(61,220,132,.16);color:var(--green);font-weight:700}
+
+.usage-kpi-grid{
+  display:grid;
+  grid-template-columns:repeat(4,minmax(0,1fr));
+  gap:12px;
+  margin:12px 0 16px;
+}
+.usage-kpi{
+  background:var(--panel2);
+  border:1px dashed var(--dash);
+  border-radius:6px;
+  padding:13px 14px;
+  display:flex;
+  flex-direction:column;
+  justify-content:space-between;
+  gap:6px;
+  min-width:0;
+}
+.usage-kpi-top{display:flex;align-items:center;justify-content:space-between;gap:6px;flex-wrap:wrap}
+.usage-kpi-label{color:var(--dim);font-size:12px}
+.usage-kpi-val{font-size:22px;font-weight:700;color:var(--green);line-height:1.2;word-break:break-all}
+.usage-kpi-val.amber{color:var(--amber)}
+.usage-kpi-val.cyan{color:var(--cyan)}
+.usage-kpi-sub{font-size:11.5px;color:var(--dim);word-break:break-word}
+
+.usage-charts-grid{
+  display:grid;
+  grid-template-columns:1.55fr 1fr;
+  gap:12px;
+  margin:12px 0;
+}
+.usage-charts-grid > .box{margin:0;min-width:0}
+.chart-legend{display:flex;flex-wrap:wrap;gap:10px;align-items:center;font-size:11.5px;color:var(--dim)}
+.chart-legend span{display:inline-flex;align-items:center;gap:5px}
+.legend-dot{width:9px;height:9px;display:inline-block;border-radius:2px}
+.legend-line{width:14px;height:2px;display:inline-block;background:var(--amber)}
+
+.trend-wrap{position:relative;width:100%;min-height:230px}
+.trend-svg{width:100%;height:auto;display:block;overflow:visible}
+.trend-hit{cursor:pointer}
+.trend-tooltip{
+  position:absolute;
+  top:10px;
+  left:10px;
+  z-index:12;
+  pointer-events:none;
+  min-width:170px;
+  padding:9px 11px;
+  background:rgba(12,18,16,.95);
+  border:1px solid var(--green);
+  border-radius:6px;
+  box-shadow:0 12px 28px rgba(0,0,0,.6);
+  font-size:11.5px;
+  color:var(--txt);
+  opacity:0;
+  transform:translateY(4px);
+  transition:opacity .15s ease,transform .15s ease;
+}
+.trend-tooltip.show{opacity:1;transform:translateY(0)}
+.trend-tt-date{color:var(--amber);font-weight:700;margin-bottom:5px;border-bottom:1px dashed var(--dash);padding-bottom:3px}
+.trend-tt-row{display:flex;justify-content:space-between;gap:12px;padding:1px 0}
+.trend-tt-row span:first-child{color:var(--dim)}
+
+.donut-layout{display:grid;grid-template-columns:168px 1fr;gap:14px;align-items:center}
+.donut-svg-wrap{position:relative;width:168px;height:168px;margin:auto}
+.donut-svg{width:100%;height:100%;display:block}
+.donut-center{
+  position:absolute;
+  inset:0;
+  display:flex;
+  flex-direction:column;
+  align-items:center;
+  justify-content:center;
+  pointer-events:none;
+  text-align:center;
+  padding:14px;
+}
+.donut-center-val{font-size:16px;font-weight:700;color:var(--green);line-height:1.2}
+.donut-center-lbl{font-size:10.5px;color:var(--dim);margin-top:2px;max-width:100px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.donut-rank-list{display:flex;flex-direction:column;gap:7px;min-width:0;max-height:220px;overflow-y:auto}
+.donut-rank-item{
+  display:flex;
+  align-items:center;
+  justify-content:space-between;
+  gap:8px;
+  padding:5px 7px;
+  border-radius:4px;
+  border:1px solid transparent;
+  background:rgba(255,255,255,.02);
+  font-size:12px;
+  cursor:default;
+}
+.donut-rank-item:hover{border-color:var(--border);background:rgba(61,220,132,.06)}
+.donut-rank-left{display:flex;align-items:center;gap:7px;min-width:0;flex:1}
+.donut-rank-name{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--txt)}
+.donut-rank-right{white-space:nowrap;text-align:right;font-size:11.5px;color:var(--dim)}
+.donut-rank-right strong{color:var(--green);margin-right:4px}
+
+@media (max-width: 980px){
+  .usage-kpi-grid{grid-template-columns:repeat(2,minmax(0,1fr))}
+  .usage-charts-grid{grid-template-columns:1fr}
+}
+@media (max-width: 768px){
+  .usage-kpi-grid{grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
+  .usage-kpi{padding:10px}
+  .usage-kpi-val{font-size:17px}
+  .donut-layout{grid-template-columns:1fr;gap:12px}
+  .donut-svg-wrap{width:152px;height:152px}
+  .trend-wrap{min-height:190px}
+  .trend-tooltip{max-width:calc(100% - 20px)}
+}
+
+/* ====== 终端极客风高级动效升级（GPU 合成属性优先 · 零外部依赖） ====== */
+
+/* 1. 主题平滑切换与页面/卡片阶梯入场 */
+html,body,.term,.titlebar,.card,.usage-kpi,.box,.statusbar,.mobile-bottom-nav,.theme-pill{
+  transition:background-color 300ms var(--ease),border-color 300ms var(--ease),color 220ms var(--ease),box-shadow 300ms var(--ease);
+}
+.panel-section.active{
+  animation:pageEnter 280ms var(--ease) both;
+}
+@keyframes pageEnter{
+  from{opacity:0;transform:translate3d(0,10px,0)}
+  to{opacity:1;transform:translate3d(0,0,0)}
+}
+.stagger-in{
+  animation:staggerRise 360ms var(--ease) both;
+  animation-delay:calc(var(--stagger,0) * 35ms);
+}
+@keyframes staggerRise{
+  from{opacity:0;transform:translate3d(0,12px,0)}
+  to{opacity:1;transform:translate3d(0,0,0)}
+}
+
+/* 顶部导航激活指示条平滑滑移 */
+.nav{position:relative}
+.nav button{
+  position:relative;
+  transition:border-color 220ms var(--ease),color 220ms var(--ease),background-color 220ms var(--ease),transform 160ms var(--ease);
+}
+.nav button:active{transform:scale(.97)}
+.nav button.active{
+  background:rgba(var(--green-rgb),.13);
+  border-color:var(--green);
+  color:var(--green);
+}
+.nav-indicator{
+  position:absolute;
+  left:0;
+  bottom:-1px;
+  height:2px;
+  width:0;
+  background:var(--green);
+  box-shadow:0 0 10px rgba(var(--green-rgb),.65);
+  border-radius:2px;
+  pointer-events:none;
+  opacity:0;
+  transform:translate3d(0,0,0);
+  transition:transform 320ms var(--ease),width 320ms var(--ease),opacity 220ms var(--ease),background-color 300ms var(--ease);
+}
+.nav-indicator.ready{opacity:1}
+
+/* 2. 终端顶栏呼吸光标 & 状态圆点呼吸光环 */
+.term-cursor{
+  display:inline-block;
+  width:7px;
+  height:13px;
+  margin-left:5px;
+  vertical-align:-2px;
+  border-radius:1px;
+  background:var(--green);
+  opacity:.65;
+  animation:cursorBreath 1.85s ease-in-out infinite;
+}
+@keyframes cursorBreath{
+  0%,100%{opacity:.78;transform:scaleY(1)}
+  50%{opacity:.16;transform:scaleY(.92)}
+}
+.pulse-dot{
+  position:relative;
+  display:inline-block;
+  width:7px;
+  height:7px;
+  border-radius:50%;
+  background:currentColor;
+  margin-right:6px;
+  vertical-align:1px;
+  flex-shrink:0;
+}
+.pulse-dot::after{
+  content:"";
+  position:absolute;
+  inset:-1px;
+  border-radius:50%;
+  border:1.5px solid currentColor;
+  opacity:0;
+  animation:pulseRing 2.2s var(--ease) infinite;
+}
+.update-dot{position:relative}
+.update-dot::after{
+  content:"";
+  position:absolute;
+  inset:-1px;
+  border-radius:50%;
+  border:1.5px solid var(--amber);
+  opacity:0;
+  animation:pulseRing 2.1s var(--ease) infinite;
+}
+@keyframes pulseRing{
+  0%{transform:scale(1);opacity:.68}
+  75%,100%{transform:scale(2.45);opacity:0}
+}
+
+/* 3. 按钮扫光、微缩回弹、异步 Loading 与完成态 */
+.btn{
+  position:relative;
+  overflow:hidden;
+  display:inline-flex;
+  align-items:center;
+  justify-content:center;
+  gap:5px;
+  transition:border-color 200ms var(--ease),color 200ms var(--ease),background-color 200ms var(--ease),transform 160ms var(--ease),box-shadow 220ms var(--ease);
+}
+.btn::after{
+  content:"";
+  position:absolute;
+  top:0;
+  left:-75%;
+  width:50%;
+  height:100%;
+  background:linear-gradient(110deg,transparent,rgba(var(--green-rgb),.22),transparent);
+  transform:skewX(-20deg) translate3d(0,0,0);
+  pointer-events:none;
+  opacity:0;
+}
+.btn:active:not(:disabled){transform:scale(.97)}
+.btn.is-loading{pointer-events:none;opacity:.85}
+.btn.is-loading::before{
+  content:"";
+  width:11px;
+  height:11px;
+  border-radius:50%;
+  border:1.8px solid currentColor;
+  border-top-color:transparent;
+  flex-shrink:0;
+  animation:btnSpin .68s linear infinite;
+}
+.btn.is-done{
+  border-color:var(--green) !important;
+  box-shadow:0 0 14px rgba(var(--green-rgb),.36);
+}
+@keyframes btnSpin{to{transform:rotate(360deg)}}
+@keyframes btnShimmer{
+  from{transform:skewX(-20deg) translate3d(0,0,0);opacity:.9}
+  to{transform:skewX(-20deg) translate3d(380%,0,0);opacity:0}
+}
+
+/* 仅桌面 hover 设备启用的卡片上浮与表格行微交互（避免移动端粘滞） */
+@media (hover: hover){
+  .card:hover,.usage-kpi:hover{
+    transform:translate3d(0,-2px,0);
+    border-color:rgba(var(--green-rgb),.58);
+    box-shadow:0 10px 26px rgba(0,0,0,.38),0 0 16px rgba(var(--green-rgb),.14);
+  }
+  .box:hover{
+    border-color:rgba(var(--green-rgb),.32);
+  }
+  .btn:not(:disabled):hover::after{
+    animation:btnShimmer 580ms var(--ease) forwards;
+  }
+  table.data tbody tr{
+    transition:background-color 180ms var(--ease);
+  }
+  table.data tbody tr:hover{
+    background:rgba(var(--green-rgb),.06);
+  }
+  table.data tbody tr td .btn{
+    opacity:.82;
+    transition:opacity 180ms var(--ease),border-color 200ms var(--ease),color 200ms var(--ease),background-color 200ms var(--ease),transform 160ms var(--ease);
+  }
+  table.data tbody tr:hover td .btn{
+    opacity:1;
+  }
+}
+
+/* 4. KPI 数值滚动更新微闪 & 图表动态可视化 */
+.card .v,.usage-kpi-val{
+  transition:text-shadow 360ms var(--ease),transform 360ms var(--ease),color 260ms var(--ease);
+}
+.kpi-flash{
+  text-shadow:0 0 14px rgba(var(--green-rgb),.65);
+  transform:scale(1.035);
+}
+
+/* 7/14/30/90 天切换滑块 */
+.range-seg{position:relative}
+.range-slider{
+  position:absolute;
+  top:0;
+  bottom:0;
+  left:0;
+  width:0;
+  background:rgba(var(--green-rgb),.18);
+  border-bottom:2px solid var(--green);
+  pointer-events:none;
+  opacity:0;
+  transform:translate3d(0,0,0);
+  transition:transform 280ms var(--ease),width 280ms var(--ease),opacity 200ms var(--ease);
+}
+.range-slider.ready{opacity:1}
+.range-seg button{position:relative;z-index:1}
+.range-seg button.active{background:transparent;color:var(--green);font-weight:700}
+
+/* 趋势图柱子生长、折线描边绘入与渐变面积淡入 */
+.usage-charts-grid.chart-updating .trend-wrap,
+.usage-charts-grid.chart-updating #usageDonutWrap{
+  opacity:.42;
+  transform:translate3d(0,4px,0);
+  transition:opacity 160ms var(--ease),transform 160ms var(--ease);
+}
+.trend-wrap,#usageDonutWrap{
+  transition:opacity 260ms var(--ease),transform 260ms var(--ease);
+}
+.trend-bar-grp{
+  transform-box:fill-box;
+  transform-origin:bottom center;
+  animation:barGrowUp 540ms var(--ease) both;
+  animation-delay:calc(var(--bar-idx,0) * 18ms);
+}
+@keyframes barGrowUp{
+  from{transform:scaleY(0);opacity:.3}
+  to{transform:scaleY(1);opacity:1}
+}
+.trend-line-path{
+  stroke-dasharray:var(--path-len,1400);
+  stroke-dashoffset:var(--path-len,1400);
+  animation:usageLineDraw 820ms var(--ease) 100ms forwards;
+}
+.trend-area-path{
+  opacity:0;
+  animation:areaFadeIn 620ms ease 240ms forwards;
+}
+@keyframes usageLineDraw{to{stroke-dashoffset:0}}
+@keyframes areaFadeIn{to{opacity:1}}
+.today-pulse-dot{
+  transform-box:fill-box;
+  transform-origin:center;
+  animation:todayDotPulse 2.2s ease-in-out infinite;
+}
+@keyframes todayDotPulse{
+  0%,100%{transform:scale(1);opacity:.92}
+  50%{transform:scale(1.65);opacity:.32}
+}
+
+/* 模型占比环形图逐段展开与悬停高亮 */
+.donut-slice{
+  cursor:pointer;
+  stroke-dashoffset:var(--slice-init,0);
+  animation:donutSliceUnfurl 680ms var(--ease) calc(var(--slice-idx,0) * 75ms) forwards;
+  transition:stroke-width 220ms var(--ease),opacity 220ms var(--ease),filter 220ms var(--ease);
+}
+@keyframes donutSliceUnfurl{
+  to{stroke-dashoffset:var(--slice-end,0)}
+}
+.donut-svg.has-hover .donut-slice{opacity:.35}
+.donut-svg.has-hover .donut-slice.is-active{
+  opacity:1;
+  stroke-width:22;
+  filter:drop-shadow(0 0 6px rgba(var(--green-rgb),.45));
+}
+.donut-rank-item{
+  transition:border-color 180ms var(--ease),background-color 180ms var(--ease),transform 180ms var(--ease);
+}
+.donut-rank-item.is-active{
+  border-color:var(--green);
+  background:rgba(var(--green-rgb),.11);
+  transform:translate3d(2px,0,0);
+}
+
+/* 6. 无障碍：尊重系统「减少动态效果」设置 */
+@media (prefers-reduced-motion: reduce){
+  *,*::before,*::after{
+    animation-duration:.01ms !important;
+    animation-iteration-count:1 !important;
+    transition-duration:.01ms !important;
+    scroll-behavior:auto !important;
+  }
+  .term-cursor,.pulse-dot::after,.update-dot::after,.today-pulse-dot,.btn::after{
+    animation:none !important;
+  }
+  .pulse-dot::after,.update-dot::after{display:none !important}
+  .trend-line-path{stroke-dashoffset:0 !important}
+  .trend-area-path{opacity:1 !important}
+  .donut-slice{stroke-dashoffset:var(--slice-end,0) !important}
 }
 </style>
 </head>
@@ -478,9 +1353,13 @@ footer{
       <span class="dot" style="background:#ff5f56"></span>
       <span class="dot" style="background:#ffbd2e"></span>
       <span class="dot" style="background:#27c93f"></span>
-      <span class="t">autoclaw2api: ~/gateway — zsh</span>
+      <span class="t">autoclaw2api: ~/gateway — zsh<span class="term-cursor" aria-hidden="true"></span></span>
       <div class="right">
-        <span id="hdrVersion">v1.1.0</span>
+        <span id="hdrVersion">v1.4.0</span>
+        <button type="button" class="update-pill" id="updateHeaderBadge" onclick="openUpdateModal()" style="display:none">
+          <span class="update-dot" aria-hidden="true"></span>
+          <span id="updateHeaderText">发现新版</span>
+        </button>
         <div class="theme-pills">
           <button class="theme-pill active" data-theme="green" onclick="applyTheme('green')">green</button>
           <button class="theme-pill" data-theme="amber" onclick="applyTheme('amber')">amber</button>
@@ -491,7 +1370,7 @@ footer{
     </div>
 
     <div class="screen">
-      <div class="ln"><span class="ps">vilk@autoclaw2api</span> <span class="path">~/autoclaw2api</span> $ <span class="cmd">./autoclaw2api --console</span></div>
+      <div class="ln desktop-shell-prompt"><span class="ps">vilk@autoclaw2api</span> <span class="path">~/autoclaw2api</span> $ <span class="cmd">./autoclaw2api --console</span></div>
 
       <!-- 响应式矢量终端大字 AUTOCLAW 2API（永不错位、无滚动条） -->
       <div class="banner-box" aria-label="AUTOCLAW 2API">
@@ -502,21 +1381,33 @@ footer{
         </svg>
       </div>
 
-      <div class="nav">
+      <div class="nav" id="desktopNav">
         <button class="active" data-tab="overview" onclick="switchTab('overview')">[1] 系统概览</button>
         <button data-tab="accounts" onclick="switchTab('accounts')">[2] 账号管理</button>
         <button data-tab="proxies" onclick="switchTab('proxies')">[3] 代理管理</button>
         <button data-tab="apikeys" onclick="switchTab('apikeys')">[4] API Key</button>
         <button data-tab="checkin" onclick="switchTab('checkin')">[5] 签到与任务</button>
         <button data-tab="models" onclick="switchTab('models')">[6] 模型路由</button>
-        <button data-tab="settings" onclick="switchTab('settings')">[7] 设置与日志</button>
-        <button data-tab="heal" onclick="switchTab('heal')">[8] 调度与自愈</button>
+        <button data-tab="usage" onclick="switchTab('usage')">[7] 用量统计</button>
+        <button data-tab="settings" onclick="switchTab('settings')">[8] 设置与日志</button>
+        <button data-tab="heal" onclick="switchTab('heal')">[9] 调度与自愈</button>
         <span class="spacer"></span>
-        <button onclick="refreshAll()">↻ 刷新全部</button>
+        <button class="btn sm" onclick="refreshAll(this)">↻ 刷新全部</button>
+        <span class="nav-indicator" id="navIndicator" aria-hidden="true"></span>
       </div>
 
       <!-- 1. 系统概览 -->
       <section id="tab-overview" class="panel-section active">
+        <div class="mobile-update-banner" id="mobileUpdateBannerOverview" onclick="openUpdateModal()">
+          <div class="mobile-update-banner-left">
+            <span class="update-dot" aria-hidden="true"></span>
+            <div>
+              <div class="mobile-update-banner-title" id="mobUpdTitleOv">发现新版本</div>
+              <div class="mobile-update-banner-sub" id="mobUpdSubOv">点击查看更新日志并前往下载</div>
+            </div>
+          </div>
+          <span class="btn sm warn">查看</span>
+        </div>
         <div class="grid">
           <div class="card">
             <div class="k">账号总数</div>
@@ -576,7 +1467,7 @@ footer{
           <div class="box-title">
             <span>近期全池积分异动</span>
             <div class="toolbar" style="margin-bottom:0">
-              <button class="btn sm" onclick="refreshBalances()">↻ 刷新余额</button>
+              <button class="btn sm" onclick="refreshBalances(this)">↻ 刷新余额</button>
               <button class="btn sm primary" onclick="openBalHistModal('', '全池账号')">查看完整流水</button>
             </div>
           </div>
@@ -612,7 +1503,7 @@ footer{
       <section id="tab-accounts" class="panel-section">
         <div class="toolbar">
           <button class="btn primary" onclick="openAddModal('sms')">+ 添加账号</button>
-          <button class="btn" onclick="refreshBalances()">↻ 刷新全部余额</button>
+          <button class="btn" onclick="refreshBalances(this)">↻ 刷新全部余额</button>
           <button class="btn" onclick="openBulkImportModal()">⬆ 批量导入</button>
           <button class="btn" onclick="exportAccounts()">⬇ 导出账号</button>
           <button class="btn" onclick="batchAction('enable')">批量启用</button>
@@ -644,6 +1535,7 @@ footer{
 
       <!-- 3. 代理管理（mihomo 登录节点桥 + 日常代理池） -->
       <section id="tab-proxies" class="panel-section">
+        <div class="android-only-tip">Android 手机端默认自动复用系统 VPN（如 Clash / v2rayNG）或下方代理池 / 直连，无需下载桌面版 mihomo 内核。</div>
         <div class="box">
           <div class="box-title">
             <span>mihomo 登录节点桥（专用于登录换票防风控）</span>
@@ -697,7 +1589,7 @@ footer{
 
           <div class="toolbar">
             <button class="btn primary" id="btnMhSaveSub" onclick="saveMihomoSubscriptions()">保存订阅并拉取节点</button>
-            <button class="btn" id="btnMhProbe" onclick="probeMihomoNodes()">⚡ 一键测速</button>
+            <button class="btn" id="btnMhProbe" onclick="probeMihomoNodes(this)">⚡ 一键测速</button>
             <button class="btn danger" id="btnMhDeleteSel" onclick="deleteMihomoNodes()">🗑 删除选中节点</button>
             <button class="btn" id="btnMhToPool" onclick="mihomoNodesToPool()">→ 加入代理节点池</button>
             <button class="btn" id="btnMhRestore" onclick="restoreMihomoNodes()" style="display:none">↺ 恢复已删除节点</button>
@@ -760,7 +1652,7 @@ footer{
             <span>代理节点池</span>
             <div class="toolbar" style="margin-bottom:0">
               <button class="btn primary" onclick="openProxyImportModal()">+ 批量导入代理</button>
-              <button class="btn" onclick="probeAllProxies()">⚡ 全部测活</button>
+              <button class="btn" onclick="probeAllProxies(this)">⚡ 全部测活</button>
               <button class="btn sm" onclick="loadProxies()">↻ 刷新</button>
             </div>
           </div>
@@ -847,7 +1739,7 @@ footer{
         <div class="box">
           <div class="box-title">
             <span>每日自动签到配置</span>
-            <button class="btn primary" onclick="runCheckinAll()">▶ 立即执行全部签到</button>
+            <button class="btn primary" onclick="runCheckinAll(this)">▶ 立即执行全部签到</button>
           </div>
           <div class="toolbar" style="margin-bottom:0">
             <label style="display:flex;align-items:center;gap:6px;cursor:pointer">
@@ -876,6 +1768,32 @@ footer{
 
       <!-- 6. 模型路由 -->
       <section id="tab-models" class="panel-section">
+        <div class="box" id="thinkingControlBox">
+          <div class="box-title">
+            <span>深度思考开关与推理档位（全模型生效）</span>
+            <span class="badge cn" id="thinkingBadge">跟随上游</span>
+          </div>
+          <div class="toolbar" id="thinkingModeBtns" style="margin-bottom:10px">
+            <button class="btn" data-tmode="disabled" onclick="setThinkingMode('disabled')">✕ 关闭 / 最低思考</button>
+            <button class="btn" data-tmode="low" onclick="setThinkingMode('low')">◐ 轻量 low</button>
+            <button class="btn" data-tmode="high" onclick="setThinkingMode('high')">● 深度 high</button>
+            <button class="btn" data-tmode="max" onclick="setThinkingMode('max')">★ 最高 max</button>
+            <button class="btn primary" data-tmode="auto" onclick="setThinkingMode('auto')">○ 跟随上游（默认）</button>
+          </div>
+          <div style="display:flex;gap:14px;flex-wrap:wrap;align-items:center;margin-bottom:8px">
+            <label style="display:flex;align-items:center;gap:6px;cursor:pointer;font-size:12.5px">
+              <input type="checkbox" id="thinkHideReasoning" checked onchange="saveThinkingConfig()"> 关闭思考时隐藏强制思考模型（GLM-5.3 / 5.4）的思考过程输出
+            </label>
+            <label style="display:flex;align-items:center;gap:6px;cursor:pointer;font-size:12.5px">
+              <input type="checkbox" id="thinkAllowOverride" checked onchange="saveThinkingConfig()"> 允许客户端请求参数或后缀覆盖（-nothink / -think-low / -think-high / -think-max）
+            </label>
+          </div>
+          <div class="dim" style="font-size:12px;line-height:1.65">
+            <div><span class="hl">Auto 系列（zai_auto / zai_auto-fast）</span>：选「关闭 / 最低思考」时，自动走上游 <strong>Anthropic（Claude）格式</strong>（<span class="hl">/v1/messages</span> + <span class="hl">thinking: disabled</span>）实现<strong>真正 0 思考秒回</strong>（直连上游 OpenAI 格式无法关闭；<strong>本网关已自动双向转换</strong>，酒馆 / Cherry Studio / Claude Code 继续用 <strong>OpenAI / Responses / Claude</strong> 任意格式均可直接生效，无需手动改客户端格式）。</div>
+            <div><span class="hl">强制思考模型（GLM-5.3 / 5.3-Flash / 5.4）</span>：上游硬性禁止关闭（强关报 400）；选「关闭 / 最低思考」时自动降为上游支持的最低档 <span class="hl">reasoning_effort: low</span>（如 <span class="hl">zai_glm-5.4</span> 思考量降 75%+、耗时减半，绝不报 400），并可按需隐藏思考过程输出；也可直接切换 <span class="hl">low / high / max</span> 档位。</div>
+          </div>
+        </div>
+
         <div class="box">
           <div class="box-title">
             <span>模型展示与渠道前缀模式</span>
@@ -886,7 +1804,7 @@ footer{
                 <option value="prefixed">prefixed（仅展示 autoclawcn:/autoclawglobal: 前缀）</option>
               </select>
               <button class="btn primary" onclick="saveRoutingFromUI()">保存路由策略</button>
-              <button class="btn" onclick="refreshAllModels()">↻ 实时同步双区模型</button>
+              <button class="btn" onclick="refreshAllModels(this)">↻ 实时同步双区模型</button>
             </div>
           </div>
           <div class="dim">提示：仅当某区域存在已登录且启用的账号时，网关才会实时向对应区域上游同步模型目录；无有效账号的区域不暴露任何模型。</div>
@@ -916,8 +1834,142 @@ footer{
         </div>
       </section>
 
-      <!-- 7. 系统设置与日志 -->
+      <!-- 7. 用量统计 -->
+      <section id="tab-usage" class="panel-section">
+        <div class="toolbar" style="justify-content:space-between">
+          <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">
+            <div class="range-seg" id="usageRangeSeg">
+              <span class="range-slider" id="usageRangeSlider" aria-hidden="true"></span>
+              <button type="button" data-days="7" onclick="switchUsageDays(7)">近 7 天</button>
+              <button type="button" class="active" data-days="14" onclick="switchUsageDays(14)">近 14 天</button>
+              <button type="button" data-days="30" onclick="switchUsageDays(30)">近 30 天</button>
+              <button type="button" data-days="90" onclick="switchUsageDays(90)">近 90 天</button>
+            </div>
+            <span class="dim" style="font-size:12px">按日保留 90 天汇总 · 最近 200 条调用明细 · 悬停查看精确数字</span>
+          </div>
+          <div style="display:flex;gap:8px;flex-wrap:wrap">
+            <button class="btn sm" onclick="loadTokenUsage(true, this)">↻ 刷新统计</button>
+            <button class="btn sm danger" onclick="clearTokenUsage(this)">清空统计</button>
+          </div>
+        </div>
+
+        <div class="usage-kpi-grid">
+          <div class="usage-kpi">
+            <div class="usage-kpi-top">
+              <span class="usage-kpi-label">今日消耗</span>
+              <span class="badge" id="uTodayDelta">持平</span>
+            </div>
+            <div class="usage-kpi-val" id="uTodayTotal" title="精确值：0 tokens">0</div>
+            <div class="usage-kpi-sub" id="uTodaySub">输入 0 · 输出 0 · 0 次调用</div>
+          </div>
+          <div class="usage-kpi">
+            <div class="usage-kpi-top">
+              <span class="usage-kpi-label">昨日消耗</span>
+              <span class="badge" id="uYestReqs">0 次</span>
+            </div>
+            <div class="usage-kpi-val cyan" id="uYestTotal" title="精确值：0 tokens">0</div>
+            <div class="usage-kpi-sub" id="uYestSub">输入 0 · 输出 0</div>
+          </div>
+          <div class="usage-kpi">
+            <div class="usage-kpi-top">
+              <span class="usage-kpi-label" id="uPeriodTitle">近 14 天总消耗</span>
+              <span class="badge alias" id="uPeriodReqs">0 次</span>
+            </div>
+            <div class="usage-kpi-val amber" id="uPeriodTotal" title="区间精确值：0 tokens">0</div>
+            <div class="usage-kpi-sub" id="uPeriodSub">输入 0 · 输出 0 · 历史累计 0</div>
+          </div>
+          <div class="usage-kpi">
+            <div class="usage-kpi-top">
+              <span class="usage-kpi-label">缓存命中节省</span>
+              <span class="badge cn" id="uCacheRateBadge">命中率 0%</span>
+            </div>
+            <div class="usage-kpi-val" id="uCacheTotal" title="区间缓存精确值：0 tokens">0</div>
+            <div class="usage-kpi-sub" id="uCacheSub">历史累计缓存 0 · 命中率 0%</div>
+          </div>
+        </div>
+
+        <div class="usage-charts-grid" id="usageChartsGrid">
+          <div class="box">
+            <div class="box-title">
+              <span>每日 Token 消耗趋势</span>
+              <div class="chart-legend">
+                <span><i class="legend-dot" style="background:var(--green)"></i>未缓存输入</span>
+                <span><i class="legend-dot" style="background:var(--cyan)"></i>缓存命中</span>
+                <span><i class="legend-dot" style="background:var(--amber)"></i>输出</span>
+                <span><i class="legend-line"></i>总量曲线</span>
+              </div>
+            </div>
+            <div class="trend-wrap" id="usageTrendWrap">
+              <div class="dim" style="padding:36px 0;text-align:center">暂无趋势数据</div>
+            </div>
+          </div>
+
+          <div class="box">
+            <div class="box-title">
+              <span>按模型占比排行</span>
+              <span class="dim" id="uModelRankSub" style="font-size:12px">0 个模型</span>
+            </div>
+            <div id="usageDonutWrap">
+              <div class="dim" style="padding:36px 0;text-align:center">暂无模型消耗数据</div>
+            </div>
+          </div>
+        </div>
+
+        <div class="box">
+          <div class="box-title">
+            <span>调用明细与汇总</span>
+            <div class="tabs-sm" id="usageSubTabs" style="margin-bottom:0">
+              <button type="button" class="active" data-sub="recent" onclick="switchUsageSubTab('recent')">最近调用 (<span id="uTabRecentCnt">0</span>)</button>
+              <button type="button" data-sub="models" onclick="switchUsageSubTab('models')">按模型 (<span id="uTabModelCnt">0</span>)</button>
+              <button type="button" data-sub="daily" onclick="switchUsageSubTab('daily')">按日 (<span id="uTabDailyCnt">0</span>)</button>
+            </div>
+          </div>
+          <div class="table-wrap" id="usageDetailTableWrap">
+            <div class="dim" style="padding:18px 0">暂无调用记录</div>
+          </div>
+        </div>
+      </section>
+
+      <!-- 8. 系统设置与日志 -->
       <section id="tab-settings" class="panel-section">
+        <div class="mobile-update-banner" id="mobileUpdateBannerSettings" onclick="openUpdateModal()">
+          <div class="mobile-update-banner-left">
+            <span class="update-dot" aria-hidden="true"></span>
+            <div>
+              <div class="mobile-update-banner-title" id="mobUpdTitleSet">发现新版本</div>
+              <div class="mobile-update-banner-sub" id="mobUpdSubSet">点击查看更新日志并前往下载</div>
+            </div>
+          </div>
+          <span class="btn sm warn">查看</span>
+        </div>
+
+        <div class="box">
+          <div class="box-title">
+            <span>版本与更新检查</span>
+            <div class="toolbar" style="margin-bottom:0">
+              <button class="btn sm warn" id="btnViewUpdateModal" style="display:none" onclick="openUpdateModal()">查看新版详情</button>
+              <button class="btn sm primary" id="btnCheckUpdate" onclick="manualCheckUpdate(this)">↻ 检查更新</button>
+            </div>
+          </div>
+          <div class="form-grid">
+            <div class="field">
+              <label>当前版本</label>
+              <div id="updCurVer" class="ok" style="font-weight:700">v1.4.0</div>
+            </div>
+            <div class="field">
+              <label>最新版本状态</label>
+              <div id="updLatestVer" class="dim">待检查</div>
+            </div>
+            <div class="field">
+              <label>上次检查时间</label>
+              <div id="updCheckedAt" class="dim">尚未检查</div>
+            </div>
+            <div class="field">
+              <label>GitHub 官方仓库</label>
+              <div><a href="https://github.com/VVVVVVVILK/AutoClawProxyAPI" id="updRepoLink" target="_blank" rel="noopener" onclick="return handleExternalAnchorClick(this)">VVVVVVVILK/AutoClawProxyAPI</a></div>
+            </div>
+          </div>
+        </div>
         <div class="box">
           <div class="box-title">
             <span>网关与上游运行设置</span>
@@ -1157,7 +2209,7 @@ footer{
           <label>官方授权链接（如未自动弹出请点击打开）</label>
           <div style="display:flex;gap:8px">
             <input type="text" id="oauthAuthUrl" readonly style="flex:1">
-            <a id="oauthOpenLink" class="btn primary" target="_blank" rel="noopener">打开授权页</a>
+            <a id="oauthOpenLink" class="btn primary" target="_blank" rel="noopener" onclick="return handleExternalAnchorClick(this)">打开授权页</a>
           </div>
         </div>
       </div>
@@ -1284,7 +2336,7 @@ footer{
         <button class="btn sm primary" id="btnBalRefreshNow" onclick="refreshBalFromModal()">↻ 立即刷新余额</button>
         <button class="btn sm danger" id="btnBalClearOne" onclick="clearBalHistFromModal()">清空本号流水</button>
         <button class="btn sm" onclick="loadBalHistModal()">刷新列表</button>
-        <button class="btn sm" onclick="closeBalHistModal()">✕ 关闭</button>
+        <button class="btn sm btn-close-modal" onclick="closeBalHistModal()">✕ 关闭</button>
       </div>
     </div>
     <div style="display:flex;gap:8px;margin-bottom:10px;flex-wrap:wrap">
@@ -1405,16 +2457,91 @@ footer{
   </div>
 </div>
 
-<div class="toast" id="toast"></div>
+<!-- GitHub Release 新版本详情弹窗 -->
+<div class="modal-mask" id="updateModal" onclick="if(event.target.id==='updateModal')closeUpdateModal()">
+  <div class="modal">
+    <div class="modal-head">
+      <h3>发现新版本 · GitHub Release</h3>
+      <button class="btn sm" onclick="closeUpdateModal()">✕ 关闭</button>
+    </div>
+    <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:8px">
+      <span class="badge" id="updModalCur">v1.4.0</span>
+      <span class="dim">→</span>
+      <span class="badge alias" id="updModalLatest">v1.4.0</span>
+      <span class="dim" id="updModalPub" style="font-size:12px"></span>
+    </div>
+    <div class="dim" id="updModalName" style="font-size:12.5px;color:var(--amber);margin-bottom:4px"></div>
+    <div class="update-notes-box" id="updModalNotes">暂无详细更新说明。</div>
+    <div class="toolbar" style="justify-content:flex-end;margin-bottom:0">
+      <button class="btn sm" onclick="dismissCurrentUpdate()">暂忽略此版本</button>
+      <button class="btn sm" onclick="manualCheckUpdate(this)">↻ 重新检查</button>
+      <button class="btn sm primary" onclick="openUpdateReleasePage()">前往 GitHub Release 下载 →</button>
+    </div>
+  </div>
+</div>
+
+<div class="toast" id="toast"><span id="toastMsg"></span><span class="toast-bar" id="toastBar" aria-hidden="true"></span></div>
+
+<!-- 手机端固定底部 App 导航栏（<=768px 显示） -->
+<nav class="mobile-bottom-nav" id="mobileBottomNav" aria-label="移动端主导航">
+  <button class="active" data-tab="overview" onclick="switchTab('overview')">
+    <svg viewBox="0 0 24 24"><rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/><rect x="14" y="14" width="7" height="7" rx="1"/></svg>
+    <span>概览</span>
+  </button>
+  <button data-tab="accounts" onclick="switchTab('accounts')">
+    <svg viewBox="0 0 24 24"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M22 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/></svg>
+    <span>账号</span>
+  </button>
+  <button data-tab="proxies" onclick="switchTab('proxies')">
+    <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M3 12h18"/><path d="M12 3a14 14 0 0 1 0 18"/><path d="M12 3a14 14 0 0 0 0 18"/></svg>
+    <span>代理</span>
+  </button>
+  <button data-tab="apikeys" onclick="switchTab('apikeys')">
+    <svg viewBox="0 0 24 24"><circle cx="7.5" cy="15.5" r="4.5"/><path d="m21 2-9.6 9.6"/><path d="m15.5 7.5 3 3L22 7l-3-3"/></svg>
+    <span>密钥</span>
+  </button>
+  <button id="mobileMoreBtn" data-more="1" onclick="toggleMobileMore(true)">
+    <svg viewBox="0 0 24 24"><line x1="4" y1="7" x2="20" y2="7"/><line x1="4" y1="12" x2="20" y2="12"/><line x1="4" y1="17" x2="20" y2="17"/></svg>
+    <span id="mobileMoreLabel">更多</span>
+  </button>
+</nav>
+
+<!-- 手机端「更多」底部弹层（签到 / 模型 / 设置 / 刷新 / 主题 / 退出） -->
+<div class="mobile-more-mask" id="mobileMoreMask" onclick="if(event.target.id==='mobileMoreMask')toggleMobileMore(false)">
+  <div class="mobile-more-sheet">
+    <div class="mobile-more-head">
+      <span>更多功能</span>
+      <button class="btn sm" onclick="toggleMobileMore(false)">✕ 关闭</button>
+    </div>
+    <div class="mobile-more-grid">
+      <button data-tab="usage" onclick="switchTab('usage')">用量统计</button>
+      <button data-tab="checkin" onclick="switchTab('checkin')">签到任务</button>
+      <button data-tab="models" onclick="switchTab('models')">模型路由</button>
+      <button data-tab="settings" onclick="switchTab('settings')">设置日志</button>
+    </div>
+    <div class="mobile-more-actions">
+      <div class="theme-pills">
+        <button class="theme-pill active" data-theme="green" onclick="applyTheme('green')">green</button>
+        <button class="theme-pill" data-theme="amber" onclick="applyTheme('amber')">amber</button>
+        <button class="theme-pill" data-theme="cyan" onclick="applyTheme('cyan')">cyan</button>
+      </div>
+      <div style="display:flex;gap:6px">
+        <button class="btn sm" onclick="toggleMobileMore(false);refreshAll()">↻ 刷新</button>
+        <button class="btn sm danger" onclick="toggleMobileMore(false);logoutPanel()">退出</button>
+      </div>
+    </div>
+  </div>
+</div>
 
 <script>
 const THEMES = {
-  green: { green:'#3ddc84', dark:'#2aa866', deep:'#1f8a52', bg:'#0c1210', panel:'#0f1714', panel2:'#121e19', thumb:'#1f3b2e' },
-  amber: { green:'#ffc857', dark:'#d9a236', deep:'#b38221', bg:'#141008', panel:'#19140b', panel2:'#211a0f', thumb:'#4d3b16' },
-  cyan:  { green:'#4dd0e1', dark:'#2ba9b8', deep:'#1d8694', bg:'#081214', panel:'#0c181b', panel2:'#102024', thumb:'#174147' }
+  green: { green:'#3ddc84', rgb:'61,220,132', dark:'#2aa866', deep:'#1f8a52', bg:'#0c1210', panel:'#0f1714', panel2:'#121e19', thumb:'#1f3b2e' },
+  amber: { green:'#ffc857', rgb:'255,200,87', dark:'#d9a236', deep:'#b38221', bg:'#141008', panel:'#19140b', panel2:'#211a0f', thumb:'#4d3b16' },
+  cyan:  { green:'#4dd0e1', rgb:'77,208,225', dark:'#2ba9b8', deep:'#1d8694', bg:'#081214', panel:'#0c181b', panel2:'#102024', thumb:'#174147' }
 };
 let currentTheme = localStorage.getItem('ac2a_theme') || 'green';
 let cachedRouting = { prefix_mode:'both', disabled_models:[], aliases:{} };
+let cachedThinking = { mode:'auto', hide_reasoning_when_disabled:true, allow_client_override:true };
 let cachedAccounts = [];
 let accSortKey = localStorage.getItem('acc_sort_key') || 'balance';
 let accSortDesc = localStorage.getItem('acc_sort_desc') !== '0';
@@ -1520,13 +2647,135 @@ function esc(s){
   return String(s ?? '').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;');
 }
 
-function toast(msg, isErr){
-  const el = document.getElementById('toast');
-  el.textContent = msg;
-  el.className = 'toast show' + (isErr ? ' error' : '');
-  clearTimeout(el._t);
-  el._t = setTimeout(() => el.classList.remove('show'), 3800);
+function prefersReducedMotion(){
+  return !!(window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches);
 }
+
+function toast(msg, isErr, durationMs){
+  const el = document.getElementById('toast');
+  const msgEl = document.getElementById('toastMsg');
+  const bar = document.getElementById('toastBar');
+  const dur = Number(durationMs) > 0 ? Number(durationMs) : 3800;
+  if (msgEl) msgEl.textContent = msg;
+  else el.textContent = msg;
+  el.style.setProperty('--toast-ms', dur + 'ms');
+  el.className = 'toast show' + (isErr ? ' error' : '');
+  if (bar){
+    bar.classList.remove('running');
+    void bar.offsetWidth;
+    if (!prefersReducedMotion()) bar.classList.add('running');
+  }
+  clearTimeout(el._t);
+  el._t = setTimeout(() => {
+    el.classList.remove('show');
+    if (bar) bar.classList.remove('running');
+  }, dur);
+}
+
+async function withBtnLoading(btn, fn){
+  if (!btn || !(btn instanceof HTMLElement)) return fn();
+  if (btn.classList.contains('is-loading')) return;
+  btn.classList.remove('is-done');
+  btn.classList.add('is-loading');
+  btn.disabled = true;
+  let ok = false;
+  try {
+    const res = await fn();
+    ok = true;
+    return res;
+  } finally {
+    btn.classList.remove('is-loading');
+    btn.disabled = false;
+    if (ok && !prefersReducedMotion()){
+      btn.classList.add('is-done');
+      clearTimeout(btn._doneTimer);
+      btn._doneTimer = setTimeout(() => btn.classList.remove('is-done'), 520);
+    }
+  }
+}
+
+const kpiState = {};
+const kpiRaf = {};
+function animateKPI(id, target, formatter, opts){
+  const node = document.getElementById(id);
+  if (!node) return;
+  const end = Number(target) || 0;
+  const prev = kpiState[id];
+  kpiState[id] = end;
+  const fmt = formatter || (v => Math.round(v).toLocaleString('en-US'));
+  if (kpiRaf[id]){ cancelAnimationFrame(kpiRaf[id]); delete kpiRaf[id]; }
+  if (prefersReducedMotion()){
+    node.textContent = fmt(end);
+    return;
+  }
+  const forceFromZero = !!(opts && opts.fromZero);
+  const start = (forceFromZero || prev === undefined || !Number.isFinite(prev)) ? 0 : prev;
+  if (!forceFromZero && prev !== undefined && Math.abs(end - start) < 0.001){
+    node.textContent = fmt(end);
+    return;
+  }
+  node.classList.remove('kpi-flash');
+  void node.offsetWidth;
+  node.classList.add('kpi-flash');
+  clearTimeout(node._flashTimer);
+  node._flashTimer = setTimeout(() => node.classList.remove('kpi-flash'), 440);
+
+  const dur = 400;
+  const t0 = performance.now();
+  function step(now){
+    const p = Math.min(1, (now - t0) / dur);
+    const eased = p === 1 ? 1 : 1 - Math.pow(2, -10 * p);
+    const cur = start + (end - start) * eased;
+    node.textContent = fmt(p === 1 ? end : cur);
+    if (p < 1) kpiRaf[id] = requestAnimationFrame(step);
+    else delete kpiRaf[id];
+  }
+  kpiRaf[id] = requestAnimationFrame(step);
+}
+
+function staggerReveal(container){
+  if (!container || prefersReducedMotion()) return;
+  const nodes = container.querySelectorAll('.card, .usage-kpi, .box');
+  nodes.forEach((node, idx) => {
+    node.style.setProperty('--stagger', String(Math.min(idx, 10)));
+    node.classList.remove('stagger-in');
+    void node.offsetWidth;
+    node.classList.add('stagger-in');
+  });
+}
+
+function updateNavIndicator(){
+  const nav = document.getElementById('desktopNav');
+  const ind = document.getElementById('navIndicator');
+  if (!nav || !ind) return;
+  const active = nav.querySelector('button[data-tab].active');
+  if (!active || nav.offsetParent === null){
+    ind.classList.remove('ready');
+    return;
+  }
+  ind.style.width = active.offsetWidth + 'px';
+  ind.style.transform = `translate3d(${active.offsetLeft}px,0,0)`;
+  ind.classList.add('ready');
+}
+
+function updateUsageRangeSlider(){
+  const seg = document.getElementById('usageRangeSeg');
+  const slider = document.getElementById('usageRangeSlider');
+  if (!seg || !slider) return;
+  const active = seg.querySelector('button.active');
+  if (!active || seg.offsetParent === null){
+    slider.classList.remove('ready');
+    return;
+  }
+  slider.style.width = active.offsetWidth + 'px';
+  slider.style.transform = `translate3d(${active.offsetLeft}px,0,0)`;
+  slider.classList.add('ready');
+}
+
+window.addEventListener('resize', () => {
+  updateNavIndicator();
+  updateUsageRangeSlider();
+}, { passive: true });
 
 function applyTheme(name){
   const t = THEMES[name] || THEMES.green;
@@ -1534,6 +2783,7 @@ function applyTheme(name){
   localStorage.setItem('ac2a_theme', currentTheme);
   const r = document.documentElement.style;
   r.setProperty('--green', t.green);
+  r.setProperty('--green-rgb', t.rgb);
   r.setProperty('--green-dark', t.dark);
   r.setProperty('--green-deep', t.deep);
   r.setProperty('--bg', t.bg);
@@ -1871,17 +3121,49 @@ async function resetQuotaTags(id){
   } catch(e){ toast(e.message, true); }
 }
 
+function toggleMobileMore(open){
+  const mask = document.getElementById('mobileMoreMask');
+  if (!mask) return;
+  mask.classList.toggle('open', !!open);
+}
+
+function syncMobileNav(tab){
+  const moreTabs = { usage: '用量', checkin: '签到', models: '模型', settings: '设置' };
+  document.querySelectorAll('#mobileBottomNav button[data-tab]').forEach(b => {
+    b.classList.toggle('active', b.dataset.tab === tab);
+  });
+  document.querySelectorAll('#mobileMoreMask button[data-tab]').forEach(b => {
+    b.classList.toggle('active', b.dataset.tab === tab);
+  });
+  const moreBtn = document.getElementById('mobileMoreBtn');
+  const moreLbl = document.getElementById('mobileMoreLabel');
+  if (moreBtn && moreLbl){
+    const isMore = !!moreTabs[tab];
+    moreBtn.classList.toggle('active', isMore);
+    moreLbl.textContent = isMore ? moreTabs[tab] : '更多';
+  }
+}
+
 function switchTab(tab){
+  toggleMobileMore(false);
   document.querySelectorAll('.nav button[data-tab]').forEach(b => b.classList.toggle('active', b.dataset.tab === tab));
+  syncMobileNav(tab);
   document.querySelectorAll('.panel-section').forEach(s => s.classList.toggle('active', s.id === 'tab-' + tab));
   document.getElementById('sbPath').textContent = '~/autoclaw2api/' + tab;
+  requestAnimationFrame(() => {
+    updateNavIndicator();
+    staggerReveal(document.getElementById('tab-' + tab));
+    if (tab === 'usage') updateUsageRangeSlider();
+  });
+  if (window.innerWidth <= 768) window.scrollTo({ top: 0, behavior: 'instant' });
   if (tab === 'overview') loadOverview();
   if (tab === 'accounts') { loadProxies(); loadMihomoStatus(); loadAccounts(); }
   if (tab === 'proxies') { loadMihomoStatus(); loadProxies(); }
   if (tab === 'apikeys') loadAPIKeys();
   if (tab === 'checkin') loadCheckinHistory();
   if (tab === 'models') loadModels();
-  if (tab === 'settings') { loadSettings(); loadLogs(); }
+  if (tab === 'usage') loadTokenUsage(false);
+  if (tab === 'settings') { loadSettings(); loadLogs(); loadUpdateStatus(); }
   if (tab === 'heal') loadHealPanel();
 }
 
@@ -1907,7 +3189,7 @@ function formatExpiry(ts){
 
 function renderStatusDot(acc){
   switch(acc.status){
-    case 'online': return '<span class="st-online">● 在线</span>';
+    case 'online': return '<span class="st-online"><span class="pulse-dot" aria-hidden="true"></span>在线</span>';
     case 'cooldown': return `<span class="st-cooldown" title="${esc(acc.last_error)}">◐ 冷却 (${acc.cooldown_remain_sec}s)</span>`;
     case 'disabled': return '<span class="st-disabled">○ 停用</span>';
     case 'dead': return `<span class="st-dead" title="${esc(acc.last_error)}">✕ 失效</span>`;
@@ -1917,7 +3199,7 @@ function renderStatusDot(acc){
 
 function renderProxyStatusDot(n){
   switch(n.status){
-    case 'healthy': return '<span class="st-online">● 正常</span>';
+    case 'healthy': return '<span class="st-online"><span class="pulse-dot" aria-hidden="true"></span>正常</span>';
     case 'checking': return '<span class="st-cooldown">◐ 检测中</span>';
     case 'unhealthy': return `<span class="st-dead" title="${esc(n.last_error)}">✕ 异常</span>`;
     case 'disabled': return '<span class="st-disabled">○ 停用</span>';
@@ -1925,8 +3207,57 @@ function renderProxyStatusDot(n){
   }
 }
 
+function isAndroidApp(){
+  return typeof window.AutoClawAndroid === 'object' && window.AutoClawAndroid !== null;
+}
+
+function openExternalUrl(url){
+  if (!url) return;
+  if (isAndroidApp() && typeof window.AutoClawAndroid.openExternalUrl === 'function'){
+    window.AutoClawAndroid.openExternalUrl(url);
+    return;
+  }
+  window.open(url, '_blank', 'noopener');
+}
+
+function handleExternalAnchorClick(el){
+  const href = el && el.href ? el.href : '';
+  if (isAndroidApp() && href){
+    openExternalUrl(href);
+    return false;
+  }
+  return true;
+}
+
 function copyText(txt){
-  navigator.clipboard.writeText(txt).then(() => toast('已复制到剪贴板')).catch(() => toast('复制失败，请手动选中复制', true));
+  const value = String(txt ?? '');
+  if (isAndroidApp() && typeof window.AutoClawAndroid.copyText === 'function'){
+    try {
+      window.AutoClawAndroid.copyText(value);
+      return;
+    } catch(_){}
+  }
+  if (navigator.clipboard && navigator.clipboard.writeText){
+    navigator.clipboard.writeText(value).then(() => toast('已复制到剪贴板')).catch(() => fallbackCopyText(value));
+    return;
+  }
+  fallbackCopyText(value);
+}
+
+function fallbackCopyText(value){
+  try {
+    const ta = document.createElement('textarea');
+    ta.value = value;
+    ta.setAttribute('readonly', '');
+    ta.style.position = 'fixed';
+    ta.style.opacity = '0';
+    document.body.appendChild(ta);
+    ta.select();
+    const ok = document.execCommand('copy');
+    document.body.removeChild(ta);
+    if (ok){ toast('已复制到剪贴板'); return; }
+  } catch(_){}
+  toast('复制失败，请手动选中复制', true);
 }
 
 async function loadOverview(){
@@ -1935,15 +3266,23 @@ async function loadOverview(){
     const st = d.stats || {};
     const ps = d.proxy_stats || {};
     const ms = d.mihomo_stats || {};
-    document.getElementById('hdrVersion').textContent = d.version || 'v1.1.0';
-    document.getElementById('stTotal').textContent = st.total || 0;
+    document.getElementById('hdrVersion').textContent = d.version || 'v1.4.0';
+    if (d.update){
+      cachedUpdateInfo = d.update;
+      renderUpdateUI();
+    }
+    if (d.thinking) renderThinkingUI(d.thinking);
+    animateKPI('stTotal', st.total || 0, v => String(Math.round(v)));
     document.getElementById('stRegionSplit').textContent = `国内 ${st.cn_total||0} / 国际 ${st.global_total||0}`;
-    document.getElementById('stReady').textContent = st.ready_total || 0;
+    animateKPI('stReady', st.ready_total || 0, v => String(Math.round(v)));
     document.getElementById('stOtherStates').textContent = `冷却 ${st.cooldown||0} · 停用 ${st.disabled||0} · 失效 ${st.dead||0}`;
-    document.getElementById('stBalance').textContent = Math.round(st.total_balance || 0).toLocaleString();
-    document.getElementById('stProxyCnt').textContent = `${ps.healthy || 0} / ${ps.total || 0}`;
+    animateKPI('stBalance', Math.round(st.total_balance || 0), v => Math.round(v).toLocaleString());
+    const proxyTotal = ps.total || 0;
+    animateKPI('stProxyCnt', ps.healthy || 0, v => `${Math.round(v)} / ${proxyTotal}`);
     const mhSubTxt = ms.running ? `登录桥 ${ms.healthy_nodes||0}/${ms.total_nodes||0}` : (ms.binary_found ? '登录桥已就绪' : '登录桥未下载');
-    document.getElementById('stCheckin').textContent = (d.checkin && d.checkin.enabled ? `签到 ${d.checkin.time}` : '签到未开') + ' · ' + mhSubTxt;
+    const thinkMode = (d.thinking && d.thinking.mode) || cachedThinking.mode || 'auto';
+    const thinkLabelMap = { disabled:'关闭/最低', low:'轻量 low', high:'深度 high', max:'最高 max', auto:'跟随上游' };
+    document.getElementById('stCheckin').textContent = (d.checkin && d.checkin.enabled ? `签到 ${d.checkin.time}` : '签到未开') + ' · 思考：' + (thinkLabelMap[thinkMode] || '跟随上游') + ' · ' + mhSubTxt;
     document.getElementById('stUptime').textContent = `启动于 ${d.started_at} · 监听 ${d.listen}`;
     document.getElementById('sbSummary').textContent = `在线 ${st.ready_total||0}/${st.total||0} · 代理 ${ps.healthy||0}/${ps.total||0} · 积分 ${Math.round(st.total_balance||0)}`;
 
@@ -2173,13 +3512,15 @@ async function clearBalHistFromModal(){
   } catch(e){ toast('清空流水失败: ' + e.message, true); }
 }
 
-async function refreshBalances(){
-  try{
-    toast('正在并发刷新全部账号积分余额…');
-    const res = await apiFetch('/api/admin/accounts/refresh-balances', { method:'POST' });
-    toast(res.message);
-    await Promise.all([loadOverview(), loadAccounts()]);
-  } catch(e){ toast(e.message, true); }
+async function refreshBalances(btn){
+  return withBtnLoading(btn, async () => {
+    try{
+      toast('正在并发刷新全部账号积分余额…');
+      const res = await apiFetch('/api/admin/accounts/refresh-balances', { method:'POST' });
+      toast(res.message);
+      await Promise.all([loadOverview(), loadAccounts()]);
+    } catch(e){ toast(e.message, true); throw e; }
+  });
 }
 
 /* ====== mihomo 内核在线下载与机场订阅代理桥 ====== */
@@ -2300,7 +3641,7 @@ function renderMihomoSnapshot(ms){
       ? `<span class="st-online">● 已就绪</span> <span class="dim">(${esc(ms.binary_path)})</span>`
       : `<span class="st-dead">✕ 未检测到内核</span> <span class="dim">(将下载 ${esc(ms.target_version||'v1.19.29')} · ${esc(ms.platform||'')})</span>`;
     const runBadge = ms.running
-      ? '<span class="st-online">● 进程运行中</span>'
+      ? '<span class="st-online"><span class="pulse-dot" aria-hidden="true"></span>进程运行中</span>'
       : '<span class="dim">○ 进程未运行</span>';
     const errPart = ms.last_error ? ` · <span class="err">${esc(ms.last_error)}</span>` : '';
     info.innerHTML = `内核状态：${binBadge} &nbsp;|&nbsp; 运行态：${runBadge}${errPart}`;
@@ -2519,20 +3860,20 @@ async function restoreMihomoNodes(){
     if (btn) btn.disabled = false;
   }
 }
-async function probeMihomoNodes(){
-  const btn = document.getElementById('btnMhProbe');
-  if (btn) btn.disabled = true;
-  try{
-    toast('正在并发测速全部机场订阅节点…');
-    const res = await apiFetch('/api/admin/mihomo/probe', { method:'POST' });
-    toast(res.message);
-    if (res.snapshot) renderMihomoSnapshot(res.snapshot);
-    await loadOverview();
-  } catch(e){
-    toast('测速失败: ' + e.message, true);
-  } finally {
-    if (btn) btn.disabled = false;
-  }
+async function probeMihomoNodes(btn){
+  const targetBtn = btn || document.getElementById('btnMhProbe');
+  return withBtnLoading(targetBtn, async () => {
+    try{
+      toast('正在并发测速全部机场订阅节点…');
+      const res = await apiFetch('/api/admin/mihomo/probe', { method:'POST' });
+      toast(res.message);
+      if (res.snapshot) renderMihomoSnapshot(res.snapshot);
+      await loadOverview();
+    } catch(e){
+      toast('测速失败: ' + e.message, true);
+      throw e;
+    }
+  });
 }
 
 /* ====== 代理管理与三级出口绑定 ====== */
@@ -2711,13 +4052,15 @@ async function probeOneProxy(id){
   } catch(e){ toast(e.message, true); }
 }
 
-async function probeAllProxies(){
-  try{
-    toast('正在并发测活全部启用节点…');
-    const res = await apiFetch('/api/admin/proxies/probe-all', { method:'POST' });
-    toast(res.message);
-    await Promise.all([loadProxies(), loadOverview()]);
-  } catch(e){ toast(e.message, true); }
+async function probeAllProxies(btn){
+  return withBtnLoading(btn, async () => {
+    try{
+      toast('正在并发测活全部启用节点…');
+      const res = await apiFetch('/api/admin/proxies/probe-all', { method:'POST' });
+      toast(res.message);
+      await Promise.all([loadProxies(), loadOverview()]);
+    } catch(e){ toast(e.message, true); throw e; }
+  });
 }
 
 async function saveProxyHealth(){
@@ -2846,13 +4189,15 @@ async function checkinOne(id){
   } catch(e){ toast(e.message, true); }
 }
 
-async function runCheckinAll(){
-  try{
-    toast('正在执行全量签到任务…');
-    const res = await apiFetch('/api/admin/checkin/run', { method:'POST', body:JSON.stringify({}) });
-    toast(res.message);
-    await Promise.all([loadCheckinHistory(), loadAccounts(), loadOverview()]);
-  } catch(e){ toast(e.message, true); }
+async function runCheckinAll(btn){
+  return withBtnLoading(btn, async () => {
+    try{
+      toast('正在执行全量签到任务…');
+      const res = await apiFetch('/api/admin/checkin/run', { method:'POST', body:JSON.stringify({}) });
+      toast(res.message);
+      await Promise.all([loadCheckinHistory(), loadAccounts(), loadOverview()]);
+    } catch(e){ toast(e.message, true); throw e; }
+  });
 }
 
 async function loadCheckinHistory(){
@@ -2868,14 +4213,15 @@ async function loadCheckinHistory(){
       tbody.innerHTML = '<tr><td colspan="8" class="dim">暂无签到历史记录</td></tr>';
       return;
     }
+    const stLabels = { done: '成功', already: '已签', skipped: '跳过', failed: '失败' };
     tbody.innerHTML = list.map(r => {
-      const stCls = r.status === 'done' || r.status === 'already' ? 'ok' : (r.status === 'failed' ? 'err' : 'dim');
+      const stCls = r.status === 'done' || r.status === 'already' ? 'ok' : (r.status === 'failed' ? 'err' : (r.status === 'skipped' ? 'warn' : 'dim'));
       return `<tr>
         <td class="dim">${esc(r.time)}</td>
         <td class="hl">${esc(r.account_label || r.account_id)}</td>
         <td>${r.region === 'global' ? '<span class="badge global">Global</span>' : '<span class="badge cn">CN</span>'}</td>
         <td>${r.source === 'auto' ? '自动定时' : '手动触发'}</td>
-        <td class="${stCls}">${esc(r.status)}</td>
+        <td class="${stCls}">${esc(stLabels[r.status] || r.status)}</td>
         <td>${r.points > 0 ? '+' + r.points : '0'}</td>
         <td>${r.active_reported ? '<span class="ok">已上报</span>' : '<span class="dim">—</span>'}</td>
         <td>${esc(r.message)}</td>
@@ -2899,6 +4245,7 @@ async function loadModels(){
   try{
     const d = await apiFetch('/api/admin/models');
     cachedRouting = d.routing || { prefix_mode:'both', disabled_models:[], aliases:{} };
+    if (d.thinking) renderThinkingUI(d.thinking);
     document.getElementById('prefixModeSel').value = cachedRouting.prefix_mode || 'both';
     renderAliases();
 
@@ -2976,6 +4323,62 @@ async function toggleModelDisabled(modelID, disable){
   cachedRouting.disabled_models = Array.from(set);
   await saveRoutingFromUI();
 }
+function renderThinkingUI(tc){
+  cachedThinking = Object.assign({ mode:'auto', hide_reasoning_when_disabled:true, allow_client_override:true }, tc || {});
+  const mode = cachedThinking.mode || 'auto';
+  const labels = { disabled:'关闭 / 最低思考', low:'轻量 low', high:'深度 high', max:'最高 max', auto:'跟随上游' };
+  const badge = document.getElementById('thinkingBadge');
+  if (badge){
+    badge.textContent = labels[mode] || '跟随上游';
+    badge.className = 'badge ' + (mode === 'disabled' ? 'alias' : (mode === 'low' ? 'global' : 'cn'));
+  }
+  document.querySelectorAll('#thinkingModeBtns button[data-tmode]').forEach(btn => {
+    const active = btn.dataset.tmode === mode;
+    btn.classList.remove('primary', 'warn', 'danger');
+    if (active){
+      btn.classList.add(mode === 'disabled' ? 'danger' : 'primary');
+    }
+  });
+  const chkHide = document.getElementById('thinkHideReasoning');
+  if (chkHide) chkHide.checked = cachedThinking.hide_reasoning_when_disabled !== false;
+  const chkOvr = document.getElementById('thinkAllowOverride');
+  if (chkOvr) chkOvr.checked = cachedThinking.allow_client_override !== false;
+}
+
+async function setThinkingMode(mode){
+  cachedThinking.mode = mode;
+  renderThinkingUI(cachedThinking);
+  await saveThinkingConfig();
+}
+
+async function saveThinkingConfig(){
+  const chkHide = document.getElementById('thinkHideReasoning');
+  const chkOvr = document.getElementById('thinkAllowOverride');
+  const payload = {
+    mode: cachedThinking.mode || 'auto',
+    hide_reasoning_when_disabled: chkHide ? chkHide.checked : true,
+    allow_client_override: chkOvr ? chkOvr.checked : true
+  };
+  try{
+    const res = await apiFetch('/api/admin/models/routing', {
+      method: 'PUT',
+      body: JSON.stringify({ thinking: payload })
+    });
+    if (res.thinking) renderThinkingUI(res.thinking);
+    const msgMap = {
+      disabled: '已切换为「关闭 / 最低思考」（Auto 走 Anthropic 真 0 思考；GLM-5.3/5.4 自动降至 low 档）',
+      low: '已切换为「轻量思考 low」（reasoning_effort: low）',
+      high: '已切换为「深度思考 high」（reasoning_effort: high）',
+      max: '已切换为「最高思考 max」（reasoning_effort: max）',
+      auto: '已切换为「跟随上游默认」'
+    };
+    toast(msgMap[payload.mode] || '思考策略已保存并生效');
+    loadOverview();
+  } catch(e){
+    toast('保存思考设置失败: ' + e.message, true);
+  }
+}
+
 async function saveRoutingFromUI(){
   try{
     cachedRouting.prefix_mode = document.getElementById('prefixModeSel').value;
@@ -2984,16 +4387,19 @@ async function saveRoutingFromUI(){
     await Promise.all([loadModels(), loadOverview()]);
   } catch(e){ toast(e.message, true); }
 }
-async function refreshAllModels(){
-  try{
-    toast('正在向双区上游实时同步模型目录…');
-    const res = await apiFetch('/api/admin/models/refresh', { method:'POST' });
-    toast(res.message);
-    await Promise.all([loadModels(), loadOverview()]);
-  } catch(e){
-    toast(e.message, true);
-    await loadModels();
-  }
+async function refreshAllModels(btn){
+  return withBtnLoading(btn, async () => {
+    try{
+      toast('正在向双区上游实时同步模型目录…');
+      const res = await apiFetch('/api/admin/models/refresh', { method:'POST' });
+      toast(res.message);
+      await Promise.all([loadModels(), loadOverview()]);
+    } catch(e){
+      toast(e.message, true);
+      await loadModels();
+      throw e;
+    }
+  });
 }
 
 /* ====== 系统设置与日志 ====== */
@@ -3190,7 +4596,7 @@ async function requestOAuthAuthURL(provider, captchaParam){
     document.getElementById('oauthOpenLink').href = res.auth_url;
     document.getElementById('oauthAuthUrlBox').style.display = 'block';
     statusEl.innerHTML = '<span class="ok">' + esc(res.message) + '</span>';
-    window.open(res.auth_url, '_blank', 'noopener');
+    openExternalUrl(res.auth_url);
     return true;
   } catch(e){
     statusEl.innerHTML = '<span class="err">' + esc(e.message) + '</span>';
@@ -3376,6 +4782,7 @@ const CLI_COMMANDS = {
       <b>quota</b><span>立即刷新全部账号余额并汇总总积分</span>
       <b>checkin</b><span>立即触发全部启用账号每日签到</span>
       <b>models</b><span>列出双区可用模型与别名路由</span>
+      <b>usage</b><span>查看今日与近 14 天 Token 消耗统计</span>
       <b>logs</b><span>输出最近 15 条运行日志</span>
       <b>theme</b><span>切换配色（green / amber / cyan）</span>
       <b>clear</b><span>清空终端交互记录</span>
@@ -3423,6 +4830,12 @@ const CLI_COMMANDS = {
     const list = d.models || [];
     cliPrint(`共发现 <span class="hl">${list.length}</span> 条模型/别名：` + list.slice(0, 20).map(m => `<span class="badge ${m.region}">${esc(m.id)}</span>`).join(' '));
   },
+  async usage(){
+    const d = await apiFetch('/api/admin/token-usage?days=14');
+    const td = d.today || {};
+    const tot = d.total || {};
+    cliPrint(`<span class="ok">今日消耗</span> <span class="hl">${esc(fmtTokens(td.total_tokens))}</span>（${td.requests||0} 次） | <span class="ok">近 14 天</span> <span class="hl">${esc(fmtTokens(tot.total_tokens))}</span>（缓存命中 ${fmtPct(tot.cache_hit_rate)}%） | <span class="dim">历史累计 ${esc(fmtTokens(tot.all_time_total_tokens))}</span>`);
+  },
   async logs(){
     const d = await apiFetch('/api/admin/logs?limit=15');
     const logs = d.logs || [];
@@ -3453,16 +4866,651 @@ cliInput.addEventListener('keydown', async (e) => {
   try{ await CLI_COMMANDS[cmd](parts.slice(1)); } catch(err){ cliPrint(`<span class="err">执行失败: ${esc(err.message)}</span>`); }
 });
 
-async function refreshAll(){
-  await Promise.all([loadAPIKeys(), loadModels(), loadMihomoStatus()]);
-  await Promise.all([loadOverview(), loadAccounts(), loadProxies()]);
+/* ====== Token 消耗统计 ====== */
+let usageDays = 14;
+let usageSubTab = 'recent';
+let cachedUsageReport = null;
+
+function fmtExactInt(n){
+  const v = Number(n) || 0;
+  return Math.round(v).toLocaleString('en-US');
+}
+function fmtTokens(n){
+  const v = Number(n) || 0;
+  const abs = Math.abs(v);
+  if (abs >= 1e8) return (v / 1e8).toFixed(2) + ' 亿';
+  if (abs >= 1e4) return (v / 1e4).toFixed(2) + ' 万';
+  return Math.round(v).toLocaleString('en-US');
+}
+function fmtPct(n){
+  const v = Number(n) || 0;
+  return (Math.round(v * 10) / 10).toFixed(1);
+}
+function fmtProtoShort(proto){
+  switch(proto){
+    case 'openai/chat-completions': return 'Chat';
+    case 'openai/responses': return 'Responses';
+    case 'anthropic/messages': return 'Anthropic';
+    default: return proto || '—';
+  }
 }
 
+function switchUsageDays(days){
+  usageDays = days;
+  document.querySelectorAll('#usageRangeSeg button').forEach(b => {
+    b.classList.toggle('active', Number(b.dataset.days) === days);
+  });
+  updateUsageRangeSlider();
+  const grid = document.getElementById('usageChartsGrid');
+  if (grid && !prefersReducedMotion()) grid.classList.add('chart-updating');
+  loadTokenUsage(false, null, true);
+}
+
+function switchUsageSubTab(sub){
+  usageSubTab = sub;
+  document.querySelectorAll('#usageSubTabs button').forEach(b => {
+    b.classList.toggle('active', b.dataset.sub === sub);
+  });
+  renderUsageDetailTable();
+}
+
+async function loadTokenUsage(showMsg, btn, isRangeSwitch){
+  return withBtnLoading(btn, async () => {
+    const grid = document.getElementById('usageChartsGrid');
+    try{
+      const d = await apiFetch('/api/admin/token-usage?days=' + encodeURIComponent(usageDays));
+      cachedUsageReport = d;
+      renderUsageKPIs(d, !!isRangeSwitch);
+      renderUsageTrendChart(d);
+      renderUsageDonutChart(d);
+      renderUsageDetailTable();
+      requestAnimationFrame(updateUsageRangeSlider);
+      if (showMsg) toast('用量统计已刷新');
+    } catch(e){
+      if (showMsg && !String(e.message).includes('登录')) toast('加载用量统计失败: ' + e.message, true);
+      throw e;
+    } finally {
+      if (grid) requestAnimationFrame(() => grid.classList.remove('chart-updating'));
+    }
+  });
+}
+
+async function clearTokenUsage(btn){
+  if (!confirm('确定清空全部历史 Token 消耗统计与调用记录吗？此操作不可恢复。')) return;
+  return withBtnLoading(btn, async () => {
+    try{
+      const d = await apiFetch('/api/admin/token-usage', { method:'DELETE' });
+      toast(d.message || '已清空统计');
+      await loadTokenUsage(false, null, true);
+    } catch(e){ toast(e.message, true); throw e; }
+  });
+}
+
+function renderUsageKPIs(d, forceAnimate){
+  const today = d.today || {};
+  const yest = d.yesterday || {};
+  const tot = d.total || {};
+
+  const tVal = Number(today.total_tokens) || 0;
+  const yVal = Number(yest.total_tokens) || 0;
+  const pVal = Number(tot.total_tokens) || 0;
+  const cVal = Number(tot.cached_tokens) || 0;
+
+  const animOpts = forceAnimate ? { fromZero: true } : undefined;
+  const uTodayEl = document.getElementById('uTodayTotal');
+  animateKPI('uTodayTotal', tVal, v => fmtTokens(v), animOpts);
+  uTodayEl.title = `精确值：${fmtExactInt(tVal)} tokens`;
+  document.getElementById('uTodaySub').textContent = `输入 ${fmtTokens(today.input_tokens)} · 输出 ${fmtTokens(today.output_tokens)} · ${today.requests || 0} 次调用`;
+
+  const deltaEl = document.getElementById('uTodayDelta');
+  if (yVal === 0 && tVal === 0){
+    deltaEl.className = 'badge';
+    deltaEl.textContent = '持平';
+  } else if (yVal === 0 && tVal > 0){
+    deltaEl.className = 'badge alias';
+    deltaEl.textContent = '今日新增';
+  } else {
+    const pct = ((tVal - yVal) / yVal) * 100;
+    const rounded = Math.round(pct * 10) / 10;
+    if (Math.abs(rounded) < 0.05){
+      deltaEl.className = 'badge';
+      deltaEl.textContent = '持平';
+    } else if (rounded > 0){
+      deltaEl.className = 'badge alias';
+      deltaEl.textContent = `较昨日 +${rounded.toFixed(1)}%`;
+    } else {
+      deltaEl.className = 'badge cn';
+      deltaEl.textContent = `较昨日 ${rounded.toFixed(1)}%`;
+    }
+  }
+
+  const uYestEl = document.getElementById('uYestTotal');
+  animateKPI('uYestTotal', yVal, v => fmtTokens(v), animOpts);
+  uYestEl.title = `精确值：${fmtExactInt(yVal)} tokens`;
+  document.getElementById('uYestReqs').textContent = `${yest.requests || 0} 次`;
+  document.getElementById('uYestSub').textContent = `输入 ${fmtTokens(yest.input_tokens)} · 输出 ${fmtTokens(yest.output_tokens)}`;
+
+  document.getElementById('uPeriodTitle').textContent = `近 ${tot.days || usageDays} 天总消耗`;
+  const uPeriodEl = document.getElementById('uPeriodTotal');
+  animateKPI('uPeriodTotal', pVal, v => fmtTokens(v), animOpts);
+  uPeriodEl.title = `区间精确值：${fmtExactInt(pVal)} tokens（历史累计：${fmtExactInt(tot.all_time_total_tokens)} tokens）`;
+  document.getElementById('uPeriodReqs').textContent = `${tot.requests || 0} 次`;
+  document.getElementById('uPeriodSub').textContent = `输入 ${fmtTokens(tot.input_tokens)} · 输出 ${fmtTokens(tot.output_tokens)} · 历史累计 ${fmtTokens(tot.all_time_total_tokens)}`;
+
+  const uCacheEl = document.getElementById('uCacheTotal');
+  animateKPI('uCacheTotal', cVal, v => fmtTokens(v), animOpts);
+  uCacheEl.title = `区间缓存精确值：${fmtExactInt(cVal)} tokens`;
+  document.getElementById('uCacheRateBadge').textContent = `命中率 ${fmtPct(tot.cache_hit_rate)}%`;
+  document.getElementById('uCacheSub').textContent = `历史累计缓存 ${fmtTokens(tot.all_time_cached_tokens)} · 命中率 ${fmtPct(tot.all_time_cache_hit_rate)}%`;
+
+  document.getElementById('uTabModelCnt').textContent = String((d.by_model || []).length);
+  document.getElementById('uTabDailyCnt').textContent = String((d.daily || []).length);
+  document.getElementById('uTabRecentCnt').textContent = String((d.recent || []).length);
+}
+
+function buildSmoothSVGPath(pts){
+  if (!pts.length) return '';
+  if (pts.length === 1) return `M ${pts[0].x.toFixed(1)} ${pts[0].y.toFixed(1)}`;
+  let d = `M ${pts[0].x.toFixed(1)} ${pts[0].y.toFixed(1)}`;
+  for (let i = 0; i < pts.length - 1; i++){
+    const p0 = pts[Math.max(0, i - 1)];
+    const p1 = pts[i];
+    const p2 = pts[i + 1];
+    const p3 = pts[Math.min(pts.length - 1, i + 2)];
+    const cp1x = p1.x + (p2.x - p0.x) / 6;
+    const cp1y = p1.y + (p2.y - p0.y) / 6;
+    const cp2x = p2.x - (p3.x - p1.x) / 6;
+    const cp2y = p2.y - (p3.y - p1.y) / 6;
+    d += ` C ${cp1x.toFixed(1)} ${cp1y.toFixed(1)}, ${cp2x.toFixed(1)} ${cp2y.toFixed(1)}, ${p2.x.toFixed(1)} ${p2.y.toFixed(1)}`;
+  }
+  return d;
+}
+
+function renderUsageTrendChart(d){
+  const wrap = document.getElementById('usageTrendWrap');
+  const daily = Array.isArray(d.daily) ? d.daily : [];
+  if (!daily.length){
+    wrap.innerHTML = '<div class="dim" style="padding:36px 0;text-align:center">暂无趋势数据</div>';
+    return;
+  }
+
+  const W = 680, H = 240;
+  const padL = 54, padR = 16, padT = 18, padB = 28;
+  const chartW = W - padL - padR;
+  const chartH = H - padT - padB;
+  const baseY = padT + chartH;
+
+  let maxVal = 0;
+  let peakIdx = 0;
+  daily.forEach((it, idx) => {
+    const t = Number(it.total_tokens) || 0;
+    if (t >= maxVal){ maxVal = t; peakIdx = idx; }
+  });
+  if (maxVal <= 0) maxVal = 100;
+  const niceMax = maxVal * 1.15;
+
+  let gridSvg = '';
+  for (let i = 0; i <= 4; i++){
+    const ratio = i / 4;
+    const y = padT + chartH * (1 - ratio);
+    const labelVal = niceMax * ratio;
+    gridSvg += `<line x1="${padL}" y1="${y.toFixed(1)}" x2="${W - padR}" y2="${y.toFixed(1)}" stroke="var(--border)" stroke-dasharray="${i===0?'none':'3 4'}" stroke-width="1"/>`;
+    gridSvg += `<text x="${padL - 7}" y="${(y + 3.5).toFixed(1)}" text-anchor="end" fill="var(--dim)" font-family="inherit" font-size="10">${esc(fmtTokens(labelVal))}</text>`;
+  }
+
+  const n = daily.length;
+  const stepX = chartW / n;
+  const barW = Math.max(3, Math.min(26, stepX * 0.56));
+  const labelEvery = n <= 10 ? 1 : (n <= 20 ? 2 : (n <= 45 ? 5 : 12));
+
+  let barsSvg = '';
+  let xLabelsSvg = '';
+  let hitsSvg = '';
+  const pts = [];
+
+  daily.forEach((item, idx) => {
+    const cx = padL + stepX * (idx + 0.5);
+    const bx = cx - barW / 2;
+    const inTok = Math.max(0, Number(item.input_tokens) || 0);
+    const outTok = Math.max(0, Number(item.output_tokens) || 0);
+    const cachedTok = Math.min(inTok, Math.max(0, Number(item.cached_tokens) || 0));
+    const uncachedIn = Math.max(0, inTok - cachedTok);
+    const totalTok = Math.max(0, Number(item.total_tokens) || (inTok + outTok));
+
+    const hUncached = (uncachedIn / niceMax) * chartH;
+    const hCached = (cachedTok / niceMax) * chartH;
+    const hOut = (outTok / niceMax) * chartH;
+    const yUncached = baseY - hUncached;
+    const yCached = yUncached - hCached;
+    const yOut = yCached - hOut;
+
+    let grpInner = '';
+    if (hUncached > 0.3) grpInner += `<rect x="${bx.toFixed(1)}" y="${yUncached.toFixed(1)}" width="${barW.toFixed(1)}" height="${hUncached.toFixed(1)}" fill="var(--green)" opacity="0.72" rx="1"/>`;
+    if (hCached > 0.3) grpInner += `<rect x="${bx.toFixed(1)}" y="${yCached.toFixed(1)}" width="${barW.toFixed(1)}" height="${hCached.toFixed(1)}" fill="var(--cyan)" opacity="0.82" rx="1"/>`;
+    if (hOut > 0.3) grpInner += `<rect x="${bx.toFixed(1)}" y="${yOut.toFixed(1)}" width="${barW.toFixed(1)}" height="${hOut.toFixed(1)}" fill="var(--amber)" opacity="0.88" rx="1"/>`;
+    if (grpInner) barsSvg += `<g class="trend-bar-grp" style="--bar-idx:${Math.min(idx,24)}">${grpInner}</g>`;
+
+    const py = baseY - Math.min(chartH, (totalTok / niceMax) * chartH);
+    pts.push({ x: cx, y: py, item });
+
+    const isToday = idx === n - 1;
+    if (isToday || idx === 0 || idx % labelEvery === 0){
+      const shortDate = (item.date || '').slice(5);
+      xLabelsSvg += `<text x="${cx.toFixed(1)}" y="${(baseY + 17).toFixed(1)}" text-anchor="middle" fill="${isToday?'var(--green)':'var(--dim)'}" font-weight="${isToday?'700':'400'}" font-family="inherit" font-size="10">${esc(isToday?'今日':shortDate)}</text>`;
+    }
+    hitsSvg += `<rect class="trend-hit" data-idx="${idx}" x="${(padL + stepX * idx).toFixed(1)}" y="${padT}" width="${stepX.toFixed(1)}" height="${chartH}" fill="transparent"/>`;
+  });
+
+  const linePath = buildSmoothSVGPath(pts);
+  const firstX = pts[0].x.toFixed(1);
+  const lastX = pts[pts.length - 1].x.toFixed(1);
+  const areaPath = `${linePath} L ${lastX} ${baseY.toFixed(1)} L ${firstX} ${baseY.toFixed(1)} Z`;
+
+  const peakPt = pts[peakIdx];
+  const peakSvg = (peakPt && (Number(peakPt.item.total_tokens) || 0) > 0)
+    ? `<circle cx="${peakPt.x.toFixed(1)}" cy="${peakPt.y.toFixed(1)}" r="4" fill="var(--amber)" stroke="var(--bg)" stroke-width="1.5"/>`
+    : '';
+  const todayPt = pts[pts.length - 1];
+  const todaySvg = (todayPt && (Number(todayPt.item.total_tokens) || 0) > 0)
+    ? `<circle class="today-pulse-dot" cx="${todayPt.x.toFixed(1)}" cy="${todayPt.y.toFixed(1)}" r="6" fill="var(--green)" opacity="0.32"/>
+       <circle cx="${todayPt.x.toFixed(1)}" cy="${todayPt.y.toFixed(1)}" r="3.4" fill="var(--green)" stroke="var(--bg)" stroke-width="1.4"/>`
+    : '';
+
+  wrap.innerHTML = `
+    <svg class="trend-svg" viewBox="0 0 ${W} ${H}" preserveAspectRatio="xMidYMid meet" id="usageTrendSVG">
+      <defs>
+        <linearGradient id="usageAreaGrad" x1="0" y1="0" x2="0" y2="1">
+          <stop offset="0%" stop-color="var(--amber)" stop-opacity="0.22"/>
+          <stop offset="100%" stop-color="var(--amber)" stop-opacity="0.01"/>
+        </linearGradient>
+      </defs>
+      ${gridSvg}
+      <path class="trend-area-path" d="${areaPath}" fill="url(#usageAreaGrad)"/>
+      ${barsSvg}
+      <path class="trend-line-path" id="usageTrendLine" d="${linePath}" fill="none" stroke="var(--amber)" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" opacity="0.95"/>
+      ${peakSvg}
+      ${todaySvg}
+      <line id="trendGuideLine" x1="0" y1="${padT}" x2="0" y2="${baseY}" stroke="var(--green)" stroke-width="1" stroke-dasharray="3 3" opacity="0"/>
+      <circle id="trendHoverDot" cx="0" cy="0" r="4" fill="var(--green)" stroke="var(--bg)" stroke-width="1.5" opacity="0"/>
+      ${xLabelsSvg}
+      ${hitsSvg}
+    </svg>
+    <div class="trend-tooltip" id="trendTooltip"></div>
+  `;
+
+  const lineEl = document.getElementById('usageTrendLine');
+  if (lineEl && typeof lineEl.getTotalLength === 'function'){
+    const len = Math.ceil(lineEl.getTotalLength()) + 4;
+    lineEl.style.setProperty('--path-len', String(len));
+  }
+
+  const svg = document.getElementById('usageTrendSVG');
+  const guide = document.getElementById('trendGuideLine');
+  const dot = document.getElementById('trendHoverDot');
+  const tt = document.getElementById('trendTooltip');
+
+  const showTip = (idx) => {
+    const pt = pts[idx];
+    if (!pt) return;
+    guide.setAttribute('x1', pt.x.toFixed(1));
+    guide.setAttribute('x2', pt.x.toFixed(1));
+    guide.setAttribute('opacity', '0.85');
+    dot.setAttribute('cx', pt.x.toFixed(1));
+    dot.setAttribute('cy', pt.y.toFixed(1));
+    dot.setAttribute('opacity', '1');
+    const it = pt.item;
+    tt.innerHTML = `
+      <div class="trend-tt-date">${esc(it.date)}${idx===n-1?' · 今日':''}</div>
+      <div class="trend-tt-row"><span>总消耗</span><strong class="ok">${esc(fmtExactInt(it.total_tokens))}</strong></div>
+      <div class="trend-tt-row"><span>输入</span><span>${esc(fmtExactInt(it.input_tokens))}</span></div>
+      <div class="trend-tt-row"><span>缓存命中</span><span style="color:var(--cyan)">${esc(fmtExactInt(it.cached_tokens))}</span></div>
+      <div class="trend-tt-row"><span>输出</span><span class="hl">${esc(fmtExactInt(it.output_tokens))}</span></div>
+      <div class="trend-tt-row"><span>调用次数</span><span>${esc(fmtExactInt(it.requests))} 次</span></div>
+    `;
+    const leftRatio = pt.x / W;
+    tt.style.left = leftRatio > 0.58 ? '10px' : 'auto';
+    tt.style.right = leftRatio > 0.58 ? 'auto' : '10px';
+    tt.classList.add('show');
+  };
+
+  svg.querySelectorAll('.trend-hit').forEach(rect => {
+    rect.addEventListener('mouseenter', () => showTip(Number(rect.dataset.idx)));
+    rect.addEventListener('click', () => showTip(Number(rect.dataset.idx)));
+  });
+  svg.addEventListener('mouseleave', () => {
+    guide.setAttribute('opacity', '0');
+    dot.setAttribute('opacity', '0');
+    tt.classList.remove('show');
+  });
+}
+
+function renderUsageDonutChart(d){
+  const wrap = document.getElementById('usageDonutWrap');
+  const list = Array.isArray(d.by_model) ? d.by_model : [];
+  document.getElementById('uModelRankSub').textContent = `${list.length} 个模型`;
+  if (!list.length){
+    wrap.innerHTML = '<div class="dim" style="padding:36px 0;text-align:center">暂无模型消耗数据</div>';
+    return;
+  }
+
+  const palette = ['#3ddc84','#4dd0e1','#ffc857','#ff8a65','#a78bfa','#34d399','#60a5fa','#f472b6'];
+  const totalTok = list.reduce((acc, m) => acc + (Number(m.total_tokens) || 0), 0) || 1;
+  const R = 60, C = 2 * Math.PI * R;
+  let offset = 0;
+  let slicesSvg = '';
+
+  const top = list.slice(0, 8);
+  top.forEach((m, idx) => {
+    const val = Number(m.total_tokens) || 0;
+    const frac = val / totalTok;
+    const len = frac * C;
+    const color = palette[idx % palette.length];
+    const endOffset = -offset;
+    const initOffset = endOffset + len;
+    slicesSvg += `<circle class="donut-slice" data-idx="${idx}" cx="84" cy="84" r="${R}" fill="none" stroke="${color}" stroke-width="18" stroke-dasharray="${len.toFixed(2)} ${(C - len).toFixed(2)}" style="--slice-idx:${idx};--slice-init:${initOffset.toFixed(2)};--slice-end:${endOffset.toFixed(2)}" transform="rotate(-90 84 84)"><title>${esc(m.model)}: ${esc(fmtExactInt(val))} tokens (${fmtPct(m.share)}%)</title></circle>`;
+    offset += len;
+  });
+
+  const rankHtml = list.map((m, idx) => {
+    const color = palette[idx % palette.length];
+    return `<div class="donut-rank-item" data-idx="${idx}" title="输入 ${esc(fmtExactInt(m.input_tokens))} · 缓存 ${esc(fmtExactInt(m.cached_tokens))} · 输出 ${esc(fmtExactInt(m.output_tokens))} · 总计 ${esc(fmtExactInt(m.total_tokens))}">
+      <div class="donut-rank-left">
+        <span class="legend-dot" style="background:${color};flex-shrink:0"></span>
+        <span class="donut-rank-name">${esc(m.model)}</span>
+      </div>
+      <div class="donut-rank-right">
+        <strong>${esc(fmtTokens(m.total_tokens))}</strong>
+        <span>${fmtPct(m.share)}%</span>
+      </div>
+    </div>`;
+  }).join('');
+
+  wrap.innerHTML = `
+    <div class="donut-layout">
+      <div class="donut-svg-wrap">
+        <svg class="donut-svg" id="usageDonutSVG" viewBox="0 0 168 168">
+          <circle cx="84" cy="84" r="${R}" fill="none" stroke="var(--border)" stroke-width="18"/>
+          ${slicesSvg}
+        </svg>
+        <div class="donut-center">
+          <div class="donut-center-val" id="donutCenterVal" title="精确值：${esc(fmtExactInt(totalTok))} tokens">${esc(fmtTokens(totalTok))}</div>
+          <div class="donut-center-lbl" id="donutCenterLbl">区间总消耗</div>
+        </div>
+      </div>
+      <div class="donut-rank-list" id="usageDonutRank">${rankHtml}</div>
+    </div>
+  `;
+
+  const svg = document.getElementById('usageDonutSVG');
+  const rankWrap = document.getElementById('usageDonutRank');
+  const centerVal = document.getElementById('donutCenterVal');
+  const centerLbl = document.getElementById('donutCenterLbl');
+  const setHighlight = (idx) => {
+    if (!svg || !rankWrap) return;
+    if (idx === null || idx === undefined || !list[idx]){
+      svg.classList.remove('has-hover');
+      svg.querySelectorAll('.donut-slice').forEach(s => s.classList.remove('is-active'));
+      rankWrap.querySelectorAll('.donut-rank-item').forEach(r => r.classList.remove('is-active'));
+      if (centerVal) centerVal.textContent = fmtTokens(totalTok);
+      if (centerLbl) centerLbl.textContent = '区间总消耗';
+      return;
+    }
+    svg.classList.add('has-hover');
+    svg.querySelectorAll('.donut-slice').forEach(s => s.classList.toggle('is-active', Number(s.dataset.idx) === idx));
+    rankWrap.querySelectorAll('.donut-rank-item').forEach(r => r.classList.toggle('is-active', Number(r.dataset.idx) === idx));
+    const item = list[idx];
+    if (centerVal) centerVal.textContent = fmtTokens(item.total_tokens);
+    if (centerLbl) centerLbl.textContent = `${item.model} · ${fmtPct(item.share)}%`;
+  };
+  if (svg){
+    svg.querySelectorAll('.donut-slice').forEach(s => {
+      s.addEventListener('mouseenter', () => setHighlight(Number(s.dataset.idx)));
+      s.addEventListener('mouseleave', () => setHighlight(null));
+    });
+  }
+  if (rankWrap){
+    rankWrap.querySelectorAll('.donut-rank-item').forEach(r => {
+      r.addEventListener('mouseenter', () => setHighlight(Number(r.dataset.idx)));
+      r.addEventListener('mouseleave', () => setHighlight(null));
+    });
+  }
+}
+
+function renderUsageDetailTable(){
+  const wrap = document.getElementById('usageDetailTableWrap');
+  const d = cachedUsageReport;
+  if (!d){
+    wrap.innerHTML = '<div class="dim" style="padding:18px 0">暂无调用记录</div>';
+    return;
+  }
+
+  if (usageSubTab === 'models'){
+    const list = Array.isArray(d.by_model) ? d.by_model : [];
+    if (!list.length){
+      wrap.innerHTML = '<div class="dim" style="padding:18px 0">暂无按模型统计记录</div>';
+      return;
+    }
+    wrap.innerHTML = `<table class="data">
+      <thead><tr><th>模型</th><th>调用次数</th><th>输入</th><th>缓存命中</th><th>输出</th><th>总消耗</th><th>占比</th></tr></thead>
+      <tbody>${list.map(m => `<tr>
+        <td class="hl">${esc(m.model)}</td>
+        <td>${esc(fmtExactInt(m.requests))}</td>
+        <td title="${esc(fmtExactInt(m.input_tokens))}">${esc(fmtTokens(m.input_tokens))}</td>
+        <td style="color:var(--cyan)" title="${esc(fmtExactInt(m.cached_tokens))}">${esc(fmtTokens(m.cached_tokens))}</td>
+        <td title="${esc(fmtExactInt(m.output_tokens))}">${esc(fmtTokens(m.output_tokens))}</td>
+        <td class="ok" style="font-weight:700" title="${esc(fmtExactInt(m.total_tokens))}">${esc(fmtTokens(m.total_tokens))}</td>
+        <td>${fmtPct(m.share)}%</td>
+      </tr>`).join('')}</tbody>
+    </table>`;
+    return;
+  }
+
+  if (usageSubTab === 'daily'){
+    const list = Array.isArray(d.daily) ? [...d.daily].reverse() : [];
+    if (!list.length){
+      wrap.innerHTML = '<div class="dim" style="padding:18px 0">暂无按日汇总记录</div>';
+      return;
+    }
+    wrap.innerHTML = `<table class="data">
+      <thead><tr><th>日期</th><th>调用次数</th><th>输入</th><th>缓存命中</th><th>输出</th><th>总消耗</th></tr></thead>
+      <tbody>${list.map(it => `<tr>
+        <td class="hl">${esc(it.date)}</td>
+        <td>${esc(fmtExactInt(it.requests))}</td>
+        <td title="${esc(fmtExactInt(it.input_tokens))}">${esc(fmtTokens(it.input_tokens))}</td>
+        <td style="color:var(--cyan)" title="${esc(fmtExactInt(it.cached_tokens))}">${esc(fmtTokens(it.cached_tokens))}</td>
+        <td title="${esc(fmtExactInt(it.output_tokens))}">${esc(fmtTokens(it.output_tokens))}</td>
+        <td class="ok" style="font-weight:700" title="${esc(fmtExactInt(it.total_tokens))}">${esc(fmtTokens(it.total_tokens))}</td>
+      </tr>`).join('')}</tbody>
+    </table>`;
+    return;
+  }
+
+  const recent = Array.isArray(d.recent) ? d.recent : [];
+  if (!recent.length){
+    wrap.innerHTML = '<div class="dim" style="padding:18px 0">暂无调用记录（任意 /v1/chat/completions、/v1/responses 或 /v1/messages 请求完成后自动记录）</div>';
+    return;
+  }
+  wrap.innerHTML = `<table class="data">
+    <thead><tr><th>时间</th><th>模型</th><th>区域</th><th>账号</th><th>协议</th><th>输入</th><th>缓存</th><th>输出</th><th>总计</th></tr></thead>
+    <tbody>${recent.map(r => {
+      const regBadge = r.region === 'global' ? '<span class="badge global">Global</span>' : (r.region === 'cn' ? '<span class="badge cn">CN</span>' : '<span class="dim">—</span>');
+      return `<tr>
+        <td class="dim" style="white-space:nowrap;font-size:11.5px">${esc(r.time)}</td>
+        <td class="hl">${esc(r.model)}</td>
+        <td>${regBadge}</td>
+        <td>${esc(r.account_label || '—')}</td>
+        <td><span class="badge">${esc(fmtProtoShort(r.protocol))}</span></td>
+        <td title="${esc(fmtExactInt(r.input_tokens))}">${esc(fmtTokens(r.input_tokens))}</td>
+        <td style="color:var(--cyan)" title="${esc(fmtExactInt(r.cached_tokens))}">${esc(fmtTokens(r.cached_tokens))}</td>
+        <td title="${esc(fmtExactInt(r.output_tokens))}">${esc(fmtTokens(r.output_tokens))}</td>
+        <td class="ok" style="font-weight:700" title="${esc(fmtExactInt(r.total_tokens))}">${esc(fmtTokens(r.total_tokens))}</td>
+      </tr>`;
+    }).join('')}</tbody>
+  </table>`;
+}
+
+/* ====== GitHub Release 新版本自动检测 ====== */
+const UPDATE_DISMISS_KEY = 'ac2a_dismissed_update_ver';
+let cachedUpdateInfo = null;
+
+function getDismissedUpdateVer(){
+  try { return localStorage.getItem(UPDATE_DISMISS_KEY) || ''; } catch { return ''; }
+}
+function setDismissedUpdateVer(ver){
+  try {
+    if (ver) localStorage.setItem(UPDATE_DISMISS_KEY, ver);
+    else localStorage.removeItem(UPDATE_DISMISS_KEY);
+  } catch {}
+}
+
+function renderUpdateUI(){
+  const info = cachedUpdateInfo;
+  const badge = document.getElementById('updateHeaderBadge');
+  const mobOv = document.getElementById('mobileUpdateBannerOverview');
+  const mobSet = document.getElementById('mobileUpdateBannerSettings');
+  const btnView = document.getElementById('btnViewUpdateModal');
+  if (!info){
+    if (badge) badge.style.display = 'none';
+    if (mobOv) mobOv.classList.remove('show');
+    if (mobSet) mobSet.classList.remove('show');
+    if (btnView) btnView.style.display = 'none';
+    return;
+  }
+  const cur = info.current_version || 'v1.4.0';
+  const latest = info.latest_version || cur;
+  const repo = info.repo || 'VVVVVVVILK/AutoClawProxyAPI';
+  const repoURL = info.repo_url || ('https://github.com/' + repo);
+  const curEl = document.getElementById('updCurVer');
+  if (curEl) curEl.textContent = cur;
+  const repoEl = document.getElementById('updRepoLink');
+  if (repoEl){
+    repoEl.textContent = repo;
+    repoEl.href = repoURL;
+  }
+  const chkEl = document.getElementById('updCheckedAt');
+  if (chkEl){
+    chkEl.textContent = (info.checked_at && !String(info.checked_at).startsWith('0001'))
+      ? new Date(info.checked_at).toLocaleString()
+      : '尚未检查';
+  }
+  const latEl = document.getElementById('updLatestVer');
+  if (latEl){
+    if (!info.enabled){
+      latEl.innerHTML = '<span class="badge">已禁用检查</span>';
+    } else if (info.has_update){
+      latEl.innerHTML = `<span class="badge alias">发现新版 ${esc(latest)}</span>`;
+    } else {
+      latEl.innerHTML = `<span class="badge cn">已是最新 (${esc(cur)})</span>`;
+    }
+  }
+  if (btnView) btnView.style.display = info.has_update ? '' : 'none';
+
+  const dismissed = getDismissedUpdateVer();
+  const showAlert = !!(info.has_update && latest && dismissed !== latest);
+  if (badge){
+    badge.style.display = showAlert ? 'inline-flex' : 'none';
+    const hdrTxt = document.getElementById('updateHeaderText');
+    if (hdrTxt) hdrTxt.textContent = `发现新版 ${latest}`;
+  }
+  if (mobOv){
+    mobOv.classList.toggle('show', showAlert);
+    const t = document.getElementById('mobUpdTitleOv');
+    const s = document.getElementById('mobUpdSubOv');
+    if (t) t.textContent = `发现新版本 ${latest}`;
+    if (s) s.textContent = `当前 ${cur} · 点击查看更新内容并下载`;
+  }
+  if (mobSet){
+    mobSet.classList.toggle('show', showAlert);
+    const t = document.getElementById('mobUpdTitleSet');
+    const s = document.getElementById('mobUpdSubSet');
+    if (t) t.textContent = `发现新版本 ${latest}`;
+    if (s) s.textContent = `当前 ${cur} · 点击查看更新内容并下载`;
+  }
+}
+
+async function loadUpdateStatus(){
+  try{
+    const d = await apiFetch('/api/admin/update');
+    cachedUpdateInfo = d;
+    renderUpdateUI();
+  } catch {
+    // 任意网络/限流错误静默降级，不打扰用户
+  }
+}
+
+async function manualCheckUpdate(btn){
+  return withBtnLoading(btn, async () => {
+    try{
+      const d = await apiFetch('/api/admin/update/check', { method:'POST' });
+      cachedUpdateInfo = d;
+      if (d.has_update && d.latest_version){
+        setDismissedUpdateVer('');
+        renderUpdateUI();
+        openUpdateModal();
+      } else {
+        renderUpdateUI();
+        const cur = d.current_version || 'v1.4.0';
+        toast(d.throttled ? `刚刚已检查，当前为最新版本 ${cur}` : `当前已是最新版本 ${cur}`);
+      }
+    } catch(e) {
+      toast('暂时无法连接 GitHub，请稍后再试', true);
+      throw e;
+    }
+  });
+}
+
+function openUpdateModal(){
+  const info = cachedUpdateInfo;
+  if (!info) return;
+  document.getElementById('updModalCur').textContent = '当前 ' + (info.current_version || 'v1.4.0');
+  document.getElementById('updModalLatest').textContent = '最新 ' + (info.latest_version || info.current_version || 'v1.4.0');
+  document.getElementById('updModalPub').textContent = info.published_at ? ('发布于 ' + new Date(info.published_at).toLocaleString()) : '';
+  document.getElementById('updModalName').textContent = info.release_name || '';
+  document.getElementById('updModalNotes').textContent = info.release_notes || '本次发布暂无详细更新说明，可前往 GitHub Release 页面查看完整变更。';
+  document.getElementById('updateModal').classList.add('open');
+}
+
+function closeUpdateModal(){
+  document.getElementById('updateModal').classList.remove('open');
+}
+
+function openUpdateReleasePage(){
+  const url = (cachedUpdateInfo && (cachedUpdateInfo.release_url || cachedUpdateInfo.repo_url)) || 'https://github.com/VVVVVVVILK/AutoClawProxyAPI/releases/latest';
+  openExternalUrl(url);
+}
+
+function dismissCurrentUpdate(){
+  if (cachedUpdateInfo && cachedUpdateInfo.latest_version){
+    setDismissedUpdateVer(cachedUpdateInfo.latest_version);
+  }
+  closeUpdateModal();
+  renderUpdateUI();
+  toast('已忽略该版本更新提醒');
+}
+
+async function refreshAll(btn){
+  return withBtnLoading(btn, async () => {
+    await Promise.all([loadAPIKeys(), loadModels(), loadMihomoStatus()]);
+    await Promise.all([loadOverview(), loadAccounts(), loadProxies()]);
+    loadUpdateStatus();
+  });
+}
+
+if (isAndroidApp()){
+  document.documentElement.classList.add('is-android-app');
+  document.body.classList.add('is-android-app');
+}
 applyTheme(currentTheme);
+syncMobileNav('overview');
+requestAnimationFrame(() => {
+  updateNavIndicator();
+  staggerReveal(document.getElementById('tab-overview'));
+});
 checkPanelAuthAndBoot();
 setInterval(() => {
   if (document.getElementById('authGate').classList.contains('open')) return;
   if (document.getElementById('tab-overview').classList.contains('active')) loadOverview();
+  if (document.getElementById('tab-usage').classList.contains('active')) loadTokenUsage(false);
   if (document.getElementById('tab-settings').classList.contains('active')) loadLogs();
 }, 15000);
 </script>

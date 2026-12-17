@@ -3,6 +3,10 @@
 *.dll
 *.so
 *.dylib
+*.apk
+*.aab
+*.jks
+*.keystore
 *.test
 *.out
 autoclaw2api
@@ -12,6 +16,13 @@ autoclaw2api
 dist/
 bin/
 build/
+
+# Android 构建缓存、本机路径、签名密钥与原生库产物
+android/.gradle/
+android/app/build/
+android/local.properties
+android/keystore/
+android/app/src/main/jniLibs/
 
 # 本地工具与规划文件（不入库）
 .zcode/
@@ -24,6 +35,8 @@ proxies.json
 proxypool.json
 mihomo_bridge.json
 balance_history.json
+token_usage.json
+token_usage.json.corrupt-*.bak
 state.json
 auths/
 data/

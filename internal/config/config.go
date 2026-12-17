@@ -17,7 +17,7 @@ import (
 )
 
 // Version 声明当前程序版本号。
-const Version = "v1.2.5"
+const Version = "v1.4.0"
 
 // PanelAuth 保存 Web 控制台登录密码的安全哈希（不存明文）。
 type PanelAuth struct {
@@ -104,6 +104,7 @@ type Config struct {
 	Checkin   CheckinConfig  `json:"checkin"`
 	Routing   RoutingConfig  `json:"routing"`
 	Heal      HealSettings   `json:"heal"`
+	Thinking  ThinkingConfig `json:"thinking"`
 }
 
 // HealSettings 定义后台自愈（调度与自愈面板）的可调参数。
@@ -152,7 +153,7 @@ func RescaleProbeEveryN(n, oldSec, newSec int) int {
 		scaled = minN
 	}
 	return scaled
-}
+
 
 // ProxyConfig 保留用于兼容迁移旧版静态代理配置，运行期统一由代理池管理。
 type ProxyConfig struct {
@@ -189,6 +190,56 @@ type RoutingConfig struct {
 	Aliases        map[string][]string `json:"aliases"`
 }
 
+// ThinkingConfig 定义全部模型的深度思考开关与推理档位策略：
+//   - Mode:
+//       "auto"     : 跟随上游默认（默认，不注入额外推理参数）
+//       "disabled" : 关闭 / 最低思考：
+//                    · zai_auto / zai_auto-fast -> 转上游 Anthropic /v1/messages + thinking.type="disabled"（真 0 思考秒回）
+//                    · GLM-5.3 / 5.4 等强制思考模型 -> 自动降为上游支持的最低思考档 reasoning_effort="low"（不报 400）
+//       "low"      : 轻量思考（reasoning_effort="low"）
+//       "high"     : 深度思考（reasoning_effort="high"）
+//       "max"      : 最高思考（reasoning_effort="max"）
+//   - HideReasoningWhenDisabled : 选 disabled 时是否对强制思考模型隐藏其 low 档思考过程输出（默认 true）
+//   - AllowClientOverride       : 是否允许客户端通过模型后缀或请求参数按次覆盖全局设置（默认 true）
+type ThinkingConfig struct {
+	Mode                      string `json:"mode"`
+	HideReasoningWhenDisabled bool   `json:"hide_reasoning_when_disabled"`
+	AllowClientOverride       bool   `json:"allow_client_override"`
+}
+
+// UnmarshalJSON 兼容读取仅包含旧版 enabled 字段的配置文件。
+func (t *ThinkingConfig) UnmarshalJSON(data []byte) error {
+	type rawThinking struct {
+		Mode                      string `json:"mode"`
+		Enabled                   *bool  `json:"enabled"`
+		HideReasoningWhenDisabled *bool  `json:"hide_reasoning_when_disabled"`
+		AllowClientOverride       *bool  `json:"allow_client_override"`
+	}
+	var raw rawThinking
+	if err := json.Unmarshal(data, &raw); err != nil {
+		return err
+	}
+	t.Mode = strings.TrimSpace(raw.Mode)
+	if t.Mode == "" && raw.Enabled != nil {
+		if *raw.Enabled {
+			t.Mode = "auto"
+		} else {
+			t.Mode = "disabled"
+		}
+	}
+	if raw.HideReasoningWhenDisabled != nil {
+		t.HideReasoningWhenDisabled = *raw.HideReasoningWhenDisabled
+	} else {
+		t.HideReasoningWhenDisabled = true
+	}
+	if raw.AllowClientOverride != nil {
+		t.AllowClientOverride = *raw.AllowClientOverride
+	} else {
+		t.AllowClientOverride = true
+	}
+	return nil
+}
+
 // Default 返回填充好默认值的配置对象。
 func Default() Config {
 	return Config{
@@ -218,6 +269,11 @@ func Default() Config {
 			RatioThresholdPercent: 20,
 			ProbeModels:           []string{"zai_glm-5.4", "zaicoding_glm-5.3"},
 			ProbeConcurrency:      2,
+		},
+		Thinking: ThinkingConfig{
+			Mode:                      "auto",
+			HideReasoningWhenDisabled: true,
+			AllowClientOverride:       true,
 		},
 	}
 }
@@ -363,6 +419,24 @@ func (c *Config) Normalize() {
 		}
 	}
 	c.Routing.Aliases = cleanAliases
+
+	c.Thinking.Mode = NormalizeThinkingMode(c.Thinking.Mode)
+}
+
+// NormalizeThinkingMode 标准化全局思考模式配置（auto | disabled | low | high | max）。
+func NormalizeThinkingMode(raw string) string {
+	switch strings.ToLower(strings.TrimSpace(raw)) {
+	case "disabled", "off", "none", "false", "0":
+		return "disabled"
+	case "low", "minimal", "medium":
+		return "low"
+	case "high":
+		return "high"
+	case "max":
+		return "max"
+	default:
+		return "auto"
+	}
 }
 
 // NormalizeClockTime 校验并标准化 HH:MM 时间字符串。
@@ -478,6 +552,7 @@ func decodeConfigFlexible(raw []byte, dst *Config) error {
 		Checkin   CheckinConfig     `json:"checkin"`
 		Heal      HealSettings      `json:"heal"`
 		Routing   *routingWire      `json:"routing"`
+		Thinking  ThinkingConfig    `json:"thinking"`
 	}
 	wire := configWire{
 		Listen:    dst.Listen,
@@ -490,6 +565,7 @@ func decodeConfigFlexible(raw []byte, dst *Config) error {
 		Retry:     dst.Retry,
 		Checkin:   dst.Checkin,
 		Heal:      dst.Heal,
+		Thinking:  dst.Thinking,
 	}
 	if err := json.Unmarshal(raw, &wire); err != nil {
 		return err
@@ -504,6 +580,7 @@ func decodeConfigFlexible(raw []byte, dst *Config) error {
 	dst.Retry = wire.Retry
 	dst.Checkin = wire.Checkin
 	dst.Heal = wire.Heal
+	dst.Thinking = wire.Thinking
 
 	if wire.APIKeys != nil {
 		parsedKeys := make([]APIKeyItem, 0, len(wire.APIKeys))

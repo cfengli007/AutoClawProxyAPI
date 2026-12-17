@@ -132,10 +132,13 @@ func TestRestoreLastAutoDayAndSkipDoneAndBalanceConcurrency(t *testing.T) {
 	var activeBal, maxBal atomic.Int32
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
-		case protocol.PathDailyCheckin:
+		case protocol.PathCheckinCard:
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write([]byte(`{"code":0,"msg":"ok","data":{"biz_date":"2026-01-01","card_visible":true,"claim_status":"unclaimed","claimed_amount":0}}`))
+		case protocol.PathCheckinClaim:
 			checkinHits.Add(1)
 			w.Header().Set("Content-Type", "application/json")
-			_, _ = w.Write([]byte(`{"code":0,"msg":"ok","data":{"points":10}}`))
+			_, _ = w.Write([]byte(`{"code":0,"msg":"ok","data":{"result":"success","biz_date":"2026-01-01","claimed_amount":10,"retryable":false,"items":[{"replayed":false}]}}`))
 		case protocol.PathUserInfo:
 			w.Header().Set("Content-Type", "application/json")
 			_, _ = w.Write([]byte(`{"code":0,"msg":"ok"}`))
@@ -231,4 +234,33 @@ func mustJSON(t *testing.T, v any) []byte {
 		t.Fatal(err)
 	}
 	return b
+}
+
+func TestModelSyncIncomplete(t *testing.T) {
+	cases := []struct {
+		name     string
+		statuses map[string]accounts.RegionSyncStatus
+		want     bool
+	}{
+		{"双区均同步成功", map[string]accounts.RegionSyncStatus{
+			"cn":     {HasAccount: true, ModelCount: 7},
+			"global": {HasAccount: true, ModelCount: 6},
+		}, false},
+		{"国际区目录为空", map[string]accounts.RegionSyncStatus{
+			"cn":     {HasAccount: true, ModelCount: 7},
+			"global": {HasAccount: true, ModelCount: 0, ErrorMessage: "connect: connection refused"},
+		}, true},
+		{"无账号区域不重试", map[string]accounts.RegionSyncStatus{
+			"cn":     {HasAccount: true, ModelCount: 7},
+			"global": {HasAccount: false, ModelCount: 0},
+		}, false},
+		{"有缓存但同步报错仍重试", map[string]accounts.RegionSyncStatus{
+			"global": {HasAccount: true, ModelCount: 6, ErrorMessage: "timeout"},
+		}, true},
+	}
+	for _, tc := range cases {
+		if got := modelSyncIncomplete(tc.statuses); got != tc.want {
+			t.Errorf("%s: modelSyncIncomplete=%v, want %v", tc.name, got, tc.want)
+		}
+	}
 }

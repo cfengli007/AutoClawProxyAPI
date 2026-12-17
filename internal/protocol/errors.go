@@ -54,7 +54,7 @@ func (e *UpstreamError) ShouldFailover() bool {
 
 // IsDeadBizCode 判断业务码是否为登录会话失效码。
 func IsDeadBizCode(code int64) bool {
-	return code == BizCodeNotLoggedIn || code == BizCodeAuthExpired
+	return code == BizCodeNotLoggedIn || code == BizCodeAuthExpired || code == BizCodeTokenInvalid
 }
 
 // IsQuotaBizCode 判断业务码是否为模型免费额度耗尽码。

@@ -18,10 +18,11 @@ import (
 // ErrNoActiveAccount 表示账号池中已无任何已启用且未失效的账号，属于可控的调度侧瞬态状态。
 var ErrNoActiveAccount = errors.New("账号池中暂无有效账号")
 
-// RouteTarget 表示一条具体的上游路由目标（区域 + 剥离前缀后的裸模型名）。
+// RouteTarget 表示一条具体的上游路由目标（区域 + 剥离前缀后的裸模型名 + 可选单次思考覆盖）。
 type RouteTarget struct {
-	Region        protocol.Region
-	UpstreamModel string
+	Region           protocol.Region
+	UpstreamModel    string
+	ThinkingOverride string
 }
 
 // PublicModelItem 表示对外 /v1/models 与控制台展示的模型条目。
@@ -266,12 +267,31 @@ func (r *Router) ResolveTargets(requested string) ([]RouteTarget, error) {
 		return expanded, nil
 	}
 
-	targets := r.resolveSingleSpec(modelName)
+	// 1b. 若模型名带思考控制后缀（如 glm-5.3-flash-nothink / glm-5-think-low），且原名未在目录中精确命中，
+	// 自动剥离后缀解析真实上游模型并透传单次思考覆盖策略。
+	thinkingOverride := ""
+	effectiveName := modelName
+	if baseModel, thinkMode, matched := protocol.ParseModelThinkingSuffix(modelName); matched {
+		if !r.hasModelInRegion(protocol.RegionCN, modelName) && !r.hasModelInRegion(protocol.RegionGlobal, modelName) {
+			if isModelDisabled(baseModel, cfg.Routing.DisabledModels) {
+				return nil, fmt.Errorf("模型 %s 已被管理员禁用", baseModel)
+			}
+			effectiveName = baseModel
+			thinkingOverride = thinkMode
+		}
+	}
+
+	targets := r.resolveSingleSpec(effectiveName)
 	if len(targets) == 0 {
 		if !r.hasActiveAccount(protocol.RegionCN) && !r.hasActiveAccount(protocol.RegionGlobal) {
 			return nil, ErrNoActiveAccount
 		}
 		return nil, fmt.Errorf("未找到可用路由目标: %s", modelName)
+	}
+	if thinkingOverride != "" {
+		for i := range targets {
+			targets[i].ThinkingOverride = thinkingOverride
+		}
 	}
 	return targets, nil
 }

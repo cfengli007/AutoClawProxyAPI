@@ -1,0 +1,59 @@
+plugins {
+    id 'com.android.application'
+}
+
+android {
+    namespace 'com.vilk.autoclaw2api'
+    compileSdk 34
+
+    defaultConfig {
+        applicationId "com.vilk.autoclaw2api"
+        minSdk 26
+        targetSdk 34
+        versionCode 140
+        versionName "1.4.0"
+
+        ndk {
+            abiFilters "arm64-v8a"
+        }
+    }
+
+    signingConfigs {
+        release {
+            def ksFile = file("../keystore/autoclaw2api-release.jks")
+            if (ksFile.exists()) {
+                storeFile ksFile
+                storePassword System.getenv("AUTOCLAW_KS_PASS") ?: "autoclaw2api2026"
+                keyAlias System.getenv("AUTOCLAW_KEY_ALIAS") ?: "autoclaw2api"
+                keyPassword System.getenv("AUTOCLAW_KEY_PASS") ?: "autoclaw2api2026"
+            }
+        }
+    }
+
+    buildTypes {
+        release {
+            minifyEnabled false
+            shrinkResources false
+            def ksFile = file("../keystore/autoclaw2api-release.jks")
+            if (ksFile.exists()) {
+                signingConfig signingConfigs.release
+            } else {
+                signingConfig signingConfigs.debug
+            }
+        }
+        debug {
+            applicationIdSuffix ".debug"
+        }
+    }
+
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+
+    packaging {
+        jniLibs {
+            useLegacyPackaging = true
+        }
+    }
+}

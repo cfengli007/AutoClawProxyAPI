@@ -26,5 +26,10 @@
     "prefix_mode": "both",
     "disabled_models": [],
     "aliases": {}
+  },
+  "thinking": {
+    "mode": "auto",
+    "hide_reasoning_when_disabled": true,
+    "allow_client_override": true
   }
 }

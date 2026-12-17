@@ -17,6 +17,8 @@ import (
 	"autoclaw2api/internal/protocol"
 	"autoclaw2api/internal/proxypool"
 	"autoclaw2api/internal/scheduler"
+	"autoclaw2api/internal/updater"
+	"autoclaw2api/internal/usage"
 	"autoclaw2api/web"
 )
 
@@ -48,6 +50,8 @@ type Server struct {
 	proxyMgr  *proxypool.Manager
 	mihomoMgr *mihomo.Manager
 	scheduler *scheduler.Engine
+	usage     *usage.Tracker
+	updater   *updater.Checker
 	logger    *logging.Logger
 	startedAt time.Time
 	allocs    *allocLog
@@ -65,6 +69,23 @@ func (s *Server) SetMihomoManager(m *mihomo.Manager) {
 	s.mihomoMgr = m
 }
 
+// Start 启动网关后台静默任务（如启动 5 秒后检查 GitHub Release 新版本）。
+func (s *Server) Start(ctx context.Context) {
+	if s.updater != nil {
+		s.updater.StartBackgroundCheck(ctx, 5*time.Second)
+	}
+}
+
+// SetUpdateChecker 允许测试或调用方替换新版本检查器实例。
+func (s *Server) SetUpdateChecker(c *updater.Checker) {
+	s.updater = c
+}
+
+// UsageTracker 返回 Token 消耗统计追踪器实例。
+func (s *Server) UsageTracker() *usage.Tracker {
+	return s.usage
+}
+
 // NewServer 构造网关服务实例。
 func NewServer(
 	cfgMgr *config.Manager,
@@ -74,12 +95,18 @@ func NewServer(
 	sched *scheduler.Engine,
 	logger *logging.Logger,
 ) *Server {
+	dataDir := ""
+	if cfgMgr != nil {
+		dataDir = cfgMgr.Get().DataDir
+	}
 	return &Server{
 		cfgMgr:        cfgMgr,
 		pool:          pool,
 		router:        router,
 		proxyMgr:      proxyMgr,
 		scheduler:     sched,
+		usage:         usage.NewTracker(dataDir, logger),
+		updater:       updater.NewChecker(config.Version, updater.ResolveRepoFromEnv(), logger),
 		logger:        logger,
 		startedAt:     time.Now(),
 		allocs:        &allocLog{},
@@ -173,6 +200,14 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /api/admin/models", s.withPanelAuth(s.handleAdminModels))
 	mux.HandleFunc("POST /api/admin/models/refresh", s.withPanelAuth(s.handleAdminRefreshModels))
 	mux.HandleFunc("PUT /api/admin/models/routing", s.withPanelAuth(s.handleAdminUpdateRouting))
+
+	// Token 消耗统计
+	mux.HandleFunc("GET /api/admin/token-usage", s.withPanelAuth(s.handleAdminTokenUsage))
+	mux.HandleFunc("DELETE /api/admin/token-usage", s.withPanelAuth(s.handleAdminClearTokenUsage))
+
+	// 新版本自动检测
+	mux.HandleFunc("GET /api/admin/update", s.withPanelAuth(s.handleAdminGetUpdate))
+	mux.HandleFunc("POST /api/admin/update/check", s.withPanelAuth(s.handleAdminCheckUpdate))
 
 	// 系统设置与日志
 	mux.HandleFunc("GET /api/admin/settings", s.withPanelAuth(s.handleAdminGetSettings))

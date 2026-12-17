@@ -5,13 +5,33 @@
 > **⚠️ 重要合规提示**：本项目仅限个人学习与技术研究使用，严禁用于任何商业售卖、API 转售、有偿代搭、代充代刷、公开/收费共享池或任何违反上游平台服务条款与法律法规的用途。下载、编译或使用本项目即表示您已阅读并同意文末[免责声明](#免责声明)。
 
 - **作者**：`VILK`
-- **版本**：`v1.2.5`
+- **版本**：`v1.4.0`
 - **许可证**：[MIT License](LICENSE)
 - **技术栈**：Go 1.24+ 纯标准库（零第三方运行时依赖，不启用 CGO，单页控制台使用 `go:embed` 内嵌）
 
 ---
 
-## 更新日志（v1.2.5）
+## 更新日志（v1.4.0）
+
+- **协议升级至官方 2.8.3 与新版签到 v2（合并 PR #1）**：同步官方客户端 2.8.3 协议头与签名；升级每日签到为新版钱包卡片/领取接口（`GET /asset-operation/api/v2/checkin/card` → `POST /asset-operation/api/v2/checkin/claim`），新增 `skipped` 状态展示并补齐领取请求 `Content-Type: application/json`；令牌刷新遇 `400002` 自动回落 `/userapi/v1/agent-refresh`。
+- **防风控与会话健壮性加固**：对话请求头 `X-Session-Id` 按账号令牌隔离生成（SHA-256 键控独立 UUID v4），避免多账号共用会话指纹；补充 `401001` 为会话失效业务码（`ErrorKindSessionDead`）。
+- **启动模型目录自动重试恢复（合并 PR #3）**：后台启动同步双区模型目录时，若因代理桥异步启动导致任一区域拉取不完整，自动按指数退避重试恢复，解决重启后国际版模型列表为空的问题。
+- **Token 消耗统计面板（`internal/usage/`）**：零依赖原生嗅探统计 `/v1/chat/completions`、`/v1/responses`、`/v1/messages`（含流式、非流式与 `zai_auto` 内部 Anthropic 0 思考通道）的输入、输出、缓存命中与总 Token 消耗；数据落盘至 `data/token_usage.json`（保留 90 天按日汇总 + 最近 200 条调用明细 + 历史累计），控制台新增「用量统计」页签（4 张 KPI 卡片、7/14/30/90 天切换、原生 SVG 每日趋势图、按模型占比排行与最近调用明细表）。
+- **GitHub Release 新版本自动检测（`internal/updater/`）**：启动 5 秒后后台静默检查官方仓库 `VVVVVVVILK/AutoClawProxyAPI` 正式 Release（支持 `AUTOCLAW_UPDATE_REPO` 覆盖或设为空串禁用，6 小时缓存、30 秒手动节流、6 秒超时、自动跳过 Draft/Prerelease、异常静默降级）；发现新版本时在顶栏与设置页高亮提示并支持查看 Release Notes 与跳转下载。
+
+### 历史版本（v1.3.1）
+
+- **全模型深度思考开关与推理档位**：控制台「模型路由」新增一键式 **「关闭 / 最低思考 · 轻量 low · 深度 high · 最高 max · 跟随上游（默认）」** 档位切换，实时热生效；同时支持模型名后缀 `-nothink` / `-think-low` / `-think-high` / `-think-max` / `-think` 与请求体 `thinking` / `reasoning_effort` 参数按次覆盖。
+- **Auto 系列真 0 思考通道（`zai_auto` / `zai_auto-fast`）**：AutoClaw 上游服务端仅 Anthropic（Claude）格式（`/autoclaw-proxy/proxy/autoclaw/v1/messages` + `thinking: {"type":"disabled"}`）支持关闭思考，直连上游 OpenAI 格式无法关闭；本网关在内部自动完成双向格式转换，选「关闭 / 最低思考」后客户端继续使用 **OpenAI Chat / OpenAI Responses / Anthropic（Claude）** 任意入口格式均可实现真正 0 思考秒回（含流式、非流式与 `tool_calls`），无需手动修改客户端格式。
+- **强制思考模型最低档降级（`GLM-5.3` / `5.3-Flash` / `5.4` 等）**：针对上游硬性禁止关闭思考的模型（直传关闭会报 `HTTP 400 [1210]`），选「关闭 / 最低思考」时自动降为上游支持的最低思考档 `reasoning_effort: "low"`（实测 `zai_glm-5.4` 思考量直降 75%+、耗时减半，绝不报 400），并支持按需隐藏其 `low` 档思考过程输出；也可直接切换 `low / high / max` 档位。
+
+### 历史版本（v1.3.0）
+
+- **新增 Android ARM64 手机版（Release APK）**：内置纯 Go 编译的 `libautoclaw2api.so` 与前台保活服务（`FOREGROUND_SERVICE_DATA_SYNC`，常驻通知支持一键停止服务），监听 `127.0.0.1:8080`，数据目录隔离在 App 私有 `filesDir` 内。
+- **Android DNS 与 VPN 兼容**：新增 `internal/netx/dns_android.go` 重写纯 Go 默认解析器，优先复用系统/VPN（Clash、v2rayNG Fake-IP）DNS，不可用时自动兜底 `8.8.8.8` / `1.1.1.1` / `223.5.5.5`；`GOOS=android` 下 `mihomo` 自动优雅跳过，不阻塞代理池与直连。
+- **Web 控制台移动端原生适配**：桌面端（`> 768px`）保持不变；手机窄屏（`<= 768px`）及 Android WebView 内嵌环境自动隐藏双顶栏与桌面命令行提示，提供贴底 5 槽 App 导航栏与「更多」抽屉，全部 8 个弹窗限高可滚动且按钮对比度清晰，外链 OAuth 自动拉起手机系统浏览器。
+
+### 历史版本（v1.2.5）
 
 本版本由 @zhu748 在原版本基础上新增账号导出功能（原版本无导出），并在原有单条 JSON 导入的基础上新增批量导入，用于账号池的迁移搬家。
 

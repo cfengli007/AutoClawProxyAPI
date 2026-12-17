@@ -5,6 +5,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"net/http"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -23,22 +24,54 @@ func TestCalcAuthSign(t *testing.T) {
 func TestThreeHeaderSetsIsolated(t *testing.T) {
 	reqChat, _ := http.NewRequest(http.MethodPost, "https://example.com/chat", nil)
 	AttachChatHeaders(reqChat, "tok-123", "glm-5.3-flash")
-	if reqChat.Header.Get("X-Tm") != "mac" {
-		t.Fatalf("对话头 X-Tm 应为 mac，实际: %s", reqChat.Header.Get("X-Tm"))
+	if runtime.GOOS != "darwin" && runtime.GOOS != "windows" && reqChat.Header.Get("X-Tm") != "" {
+		t.Fatalf("非 macOS/Windows 平台不应发送 X-Tm，实际: %s", reqChat.Header.Get("X-Tm"))
 	}
-	if reqChat.Header.Get("Authorization") != "Bearer tok-123" || reqChat.Header.Get("X-Authorization") != "Bearer tok-123" {
-		t.Fatalf("对话头缺少双通道 Bearer")
+	if reqChat.Header.Get("Authorization") != "" {
+		t.Fatalf("对话头不应同时携带 Authorization，避免与 X-Authorization 双通道")
+	}
+	if reqChat.Header.Get("X-Authorization") != "Bearer tok-123" {
+		t.Fatalf("对话头缺少 X-Authorization Bearer")
 	}
 	if reqChat.Header.Get("X-Request-Model") != "glm-5.3-flash" {
 		t.Fatalf("对话头缺少 X-Request-Model")
 	}
 	traceID := reqChat.Header.Get("X-Trace-Id")
+	requestID := reqChat.Header.Get("X-Request-Id")
 	xTraceID := reqChat.Header.Get("x_trace_id")
-	if len(traceID) != 16 || xTraceID != traceID || xTraceID == "autoclaw2api" {
-		t.Fatalf("对话头 X-Trace-Id 与 x_trace_id 应共用 16 位随机 hex 且不得硬编码项目名: X-Trace-Id=%s x_trace_id=%s", traceID, xTraceID)
+	if len(traceID) != 36 || traceID != requestID {
+		t.Fatalf("对话头 X-Trace-Id 与 X-Request-Id 应共用同一 UUID: X-Trace-Id=%s X-Request-Id=%s", traceID, requestID)
 	}
-	if reqChat.Header.Get("X-Auth-Sign") != "" {
-		t.Fatalf("对话头不应混入 UserAPI 签名头")
+	if xTraceID != "autoclaw-desktop" {
+		t.Fatalf("对话头 x_trace_id 应为官方固定值 autoclaw-desktop，实际: %s", xTraceID)
+	}
+	if reqChat.Header.Get("X-Client-Type") != "pc" || reqChat.Header.Get("X-Session-Id") == "" || reqChat.Header.Get("X-Query-Id") == "" {
+		t.Fatalf("对话头缺少客户端指纹字段")
+	}
+	if reqChat.Header.Get("User-Agent") != "AutoClaw/2.8.3" || reqChat.Header.Get("X-Version") != "2.8.3" {
+		t.Fatalf("对话头版本指纹不是 2.8.3")
+	}
+	if reqChat.Header.Get("X-Auth-Appid") != "100003" || reqChat.Header.Get("X-Auth-Sign") == "" {
+		t.Fatalf("对话头缺少 identity_gateway 签名字段")
+	}
+
+	// 多账号 X-Session-Id 隔离验证：同令牌稳定复用、不同令牌严格隔离、空令牌每次新建
+	reqChatSame, _ := http.NewRequest(http.MethodPost, "https://example.com/chat", nil)
+	AttachChatHeaders(reqChatSame, "Bearer tok-123", "glm-5.3-flash")
+	if reqChatSame.Header.Get("X-Session-Id") != reqChat.Header.Get("X-Session-Id") {
+		t.Fatalf("同一账号令牌应复用同一 X-Session-Id")
+	}
+	reqChatOther, _ := http.NewRequest(http.MethodPost, "https://example.com/chat", nil)
+	AttachChatHeaders(reqChatOther, "tok-456", "glm-5.3-flash")
+	if reqChatOther.Header.Get("X-Session-Id") == reqChat.Header.Get("X-Session-Id") {
+		t.Fatalf("不同账号令牌严禁共用同一 X-Session-Id")
+	}
+	reqChatEmpty1, _ := http.NewRequest(http.MethodPost, "https://example.com/chat", nil)
+	reqChatEmpty2, _ := http.NewRequest(http.MethodPost, "https://example.com/chat", nil)
+	AttachChatHeaders(reqChatEmpty1, "", "glm-5.3-flash")
+	AttachChatHeaders(reqChatEmpty2, "", "glm-5.3-flash")
+	if reqChatEmpty1.Header.Get("X-Session-Id") == reqChatEmpty2.Header.Get("X-Session-Id") {
+		t.Fatalf("空令牌每次应返回新的 X-Session-Id")
 	}
 
 	reqUser, _ := http.NewRequest(http.MethodPost, "https://example.com/user", nil)
@@ -46,17 +79,29 @@ func TestThreeHeaderSetsIsolated(t *testing.T) {
 	if reqUser.Header.Get("X-Auth-Appid") != "100003" || reqUser.Header.Get("X-Auth-Sign") == "" {
 		t.Fatalf("UserAPI 头缺少签名字段")
 	}
-	if reqUser.Header.Get("X-Harness-Type") != "zcode" || reqUser.Header.Get("User-Agent") != "AutoClaw/1.18.5" {
-		t.Fatalf("UserAPI 头缺少客户端指纹或 UA")
+	if reqUser.Header.Get("X-Harness-Type") != "" || reqUser.Header.Get("X-Client-Type") != "" {
+		t.Fatalf("UserAPI 头不应携带旧版 X-Harness-Type/X-Client-Type")
+	}
+	if reqUser.Header.Get("User-Agent") != "AutoClaw/2.8.3" {
+		t.Fatalf("UserAPI 头 UA 应统一为 2.8.3")
+	}
+	if reqUser.Header.Get("Authorization") != "Bearer tok-123" {
+		t.Fatalf("UserAPI 头缺少 Authorization Bearer")
 	}
 
 	reqOAuth, _ := http.NewRequest(http.MethodPost, "https://example.com/oauth", nil)
 	AttachOAuthHeaders(reqOAuth, "")
-	if reqOAuth.Header.Get("X-Tm") != "linux" {
-		t.Fatalf("国际版 OAuth 头 X-Tm 必须固定为 linux，实际: %s", reqOAuth.Header.Get("X-Tm"))
+	if runtime.GOOS != "darwin" && runtime.GOOS != "windows" && reqOAuth.Header.Get("X-Tm") != "" {
+		t.Fatalf("非 macOS/Windows 平台 OAuth 头不应发送 X-Tm，实际: %s", reqOAuth.Header.Get("X-Tm"))
 	}
 	if reqOAuth.Header.Get("X-Auth-Sign") == "" {
 		t.Fatalf("国际版 OAuth 头缺少签名")
+	}
+	if reqOAuth.Header.Get("User-Agent") != "AutoClaw/2.8.3" {
+		t.Fatalf("国际版 OAuth 头 UA 应统一为 2.8.3")
+	}
+	if !IsDeadBizCode(BizCodeTokenInvalid) {
+		t.Fatalf("401001 应被 IsDeadBizCode 判定为会话失效")
 	}
 }
 

@@ -294,7 +294,7 @@ func BuildConfigYAML(opts ConfigOptions) string {
 	}
 
 	var b strings.Builder
-	b.WriteString("# AutoClaw2API v1.1.0 自动生成（单 mihomo 订阅代理桥配置）\n")
+	b.WriteString("# AutoClaw2API v1.4.0 自动生成（单 mihomo 订阅代理桥配置）\n")
 	b.WriteString(fmt.Sprintf("mixed-port: %d\n", mixedPort))
 	b.WriteString("bind-address: 127.0.0.1\n")
 	b.WriteString("allow-lan: false\n")
