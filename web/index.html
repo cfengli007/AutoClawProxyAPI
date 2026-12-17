@@ -2591,7 +2591,7 @@ function renderAccountsTable(){
   tbody.innerHTML = list.map(a => {
     const regBadge = a.region === 'global' ? '<span class="badge global">Global</span>' : '<span class="badge cn">CN</span>';
     const bal = a.balance_known ? `<span class="ok">${Math.round(a.balance).toLocaleString()}</span>` : '<span class="dim">—</span>';
-    const ci = a.checked_in_today ? '<span class="ok">● 已签</span>' : (a.checkin_status === 'failed' ? `<span class="err" title="${esc(a.checkin_msg)}">✕ 失败</span>` : '<span class="dim">○ 待签</span>');
+    const ci = a.checked_in_today ? '<span class="ok">● 已签</span>' : (a.checkin_status === 'failed' ? `<span class="err" title="${esc(a.checkin_msg)}">✕ 失败</span>` : (a.checkin_status === 'skipped' ? `<span class="warn" title="${esc(a.checkin_msg)}">◌ 跳过</span>` : '<span class="dim">○ 待签</span>'));
     const routeTxt = (a.proxy_route && a.proxy_route.summary) ? a.proxy_route.summary : '继承区域 → 直连';
     const quotaNone = (a.quota_none && a.quota_none.length) ? ` <span class="err" title="额度已用完：${esc(a.quota_none.join(','))}">quota</span>` : '';
     const unreach = a.reachable === false ? ' <span class="err" title="三振剔除">⊘</span>' : '';
