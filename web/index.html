@@ -2517,6 +2517,7 @@ html,body,.term,.titlebar,.card,.usage-kpi,.box,.statusbar,.mobile-bottom-nav,.t
       <button data-tab="usage" onclick="switchTab('usage')">用量统计</button>
       <button data-tab="checkin" onclick="switchTab('checkin')">签到任务</button>
       <button data-tab="models" onclick="switchTab('models')">模型路由</button>
+      <button data-tab="heal" onclick="switchTab('heal')">自愈调度</button>
       <button data-tab="settings" onclick="switchTab('settings')">设置日志</button>
     </div>
     <div class="mobile-more-actions">
@@ -3128,7 +3129,7 @@ function toggleMobileMore(open){
 }
 
 function syncMobileNav(tab){
-  const moreTabs = { usage: '用量', checkin: '签到', models: '模型', settings: '设置' };
+  const moreTabs = { usage: '用量', checkin: '签到', models: '模型', heal: '自愈', settings: '设置' };
   document.querySelectorAll('#mobileBottomNav button[data-tab]').forEach(b => {
     b.classList.toggle('active', b.dataset.tab === tab);
   });
