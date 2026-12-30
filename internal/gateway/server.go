@@ -69,10 +69,10 @@ func (s *Server) SetMihomoManager(m *mihomo.Manager) {
 	s.mihomoMgr = m
 }
 
-// Start 启动网关后台静默任务（如启动 5 秒后检查 GitHub Release 新版本）。
+// Start 启动网关后台静默任务（启动 3 秒后检查 GitHub Release 新版本，随后每 6 小时周期复查）。
 func (s *Server) Start(ctx context.Context) {
 	if s.updater != nil {
-		s.updater.StartBackgroundCheck(ctx, 5*time.Second)
+		s.updater.StartBackgroundCheck(ctx, 3*time.Second)
 	}
 }
 

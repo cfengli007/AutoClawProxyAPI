@@ -150,7 +150,7 @@ func TestGatewayUsageTrackingAllPathsAndAdminEndpoints(t *testing.T) {
 
 func TestGatewayUpdateEndpoints(t *testing.T) {
 	srv, handler, _, _ := setupTestServer(t, "http://127.0.0.1:1")
-	srv.SetUpdateChecker(updater.NewChecker("v1.4.0", "", nil))
+	srv.SetUpdateChecker(updater.NewChecker("v1.4.1", "", nil))
 	session := setupPanelSession(t, handler)
 
 	for _, tc := range []struct {
@@ -160,6 +160,14 @@ func TestGatewayUpdateEndpoints(t *testing.T) {
 		{http.MethodGet, "/api/admin/update"},
 		{http.MethodPost, "/api/admin/update/check"},
 	} {
+		// 未携带管理员会话时必须返回 401
+		unauthReq := httptest.NewRequest(tc.method, tc.path, nil)
+		unauthRec := httptest.NewRecorder()
+		handler.ServeHTTP(unauthRec, unauthReq)
+		if unauthRec.Code != http.StatusUnauthorized {
+			t.Fatalf("%s %s without auth should be 401, got %d", tc.method, tc.path, unauthRec.Code)
+		}
+
 		req := httptest.NewRequest(tc.method, tc.path, nil)
 		req.Header.Set("X-Panel-Session", session)
 		rec := httptest.NewRecorder()
@@ -171,7 +179,7 @@ func TestGatewayUpdateEndpoints(t *testing.T) {
 		if err := json.Unmarshal(rec.Body.Bytes(), &st); err != nil {
 			t.Fatalf("unmarshal update status: %v", err)
 		}
-		if st.CurrentVersion != "v1.4.0" || st.Enabled {
+		if st.CurrentVersion != "v1.4.1" || st.Enabled {
 			t.Fatalf("unexpected update status: %+v", st)
 		}
 	}

@@ -74,9 +74,12 @@ const (
 	// BizCodeModelQuotaExhausted 表示上游单个模型的免费额度已耗尽（需订阅会员继续使用）。
 	BizCodeModelQuotaExhausted = 810000
 
-	// BizCodeHighLoad 表示上游高负载限流（HTTP 401 + "high demand" 文案）。
-	// 注意：它以 401 状态码返回，但不是会话失效，绝不能按 session_dead 处理。
-	BizCodeHighLoad = 810001
+	// BizCodePeakBusy 表示上游高峰期限流（810001，HTTP 401/403 均可能返回：
+	// "high demand" / "We're experiencing high demand right now. Please try again shortly…"），
+	// 登录会话本身仍然有效，绝不能按 session_dead 处理。
+	BizCodePeakBusy = 810001
+	// BizCodeHighLoad 为 fork 历史名，保留别名兼容既有调用。
+	BizCodeHighLoad = BizCodePeakBusy
 
 	// 签到 v2 业务码（来自官方 2.8.3 客户端 checkin 模块）。
 	BizCodeCheckinNotEligible         = 650301

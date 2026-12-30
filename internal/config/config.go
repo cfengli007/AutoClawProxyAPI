@@ -17,7 +17,7 @@ import (
 )
 
 // Version 声明当前程序版本号。
-const Version = "v1.4.0"
+const Version = "v1.4.1"
 
 // PanelAuth 保存 Web 控制台登录密码的安全哈希（不存明文）。
 type PanelAuth struct {

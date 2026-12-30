@@ -62,9 +62,14 @@ func IsQuotaBizCode(code int64) bool {
 	return code == BizCodeModelQuotaExhausted
 }
 
-// IsHighLoadBizCode 判断业务码是否为上游高负载限流码（810001）。
+// IsPeakBusyBizCode 判断业务码是否为上游高峰期限流码（810001，会话有效，稍后重试即可）。
+func IsPeakBusyBizCode(code int64) bool {
+	return code == BizCodePeakBusy
+}
+
+// IsHighLoadBizCode 为 fork 历史名（等价 IsPeakBusyBizCode），保留兼容。
 func IsHighLoadBizCode(code int64) bool {
-	return code == BizCodeHighLoad
+	return IsPeakBusyBizCode(code)
 }
 
 // IsNetworkError 判断错误是否为网络层故障（EOF / timeout / 连接拒绝等），
@@ -186,10 +191,11 @@ func ClassifyError(httpStatus int, bizCode int64, body string, retryAfter time.D
 		}
 	}
 
-	// 810001（高负载）业务码优先于 401 状态码兜底，避免被误判成 session_dead 去刷 token。
-	if IsHighLoadBizCode(bizCode) {
+	// 高峰期限流（810001，HTTP 401/403 均可能）但登录会话仍然有效；按限流短冷却处理并允许切号，
+	// 避免落入下方「401/403 → 会话失效」的兜底而被长期暂停调度。
+	if IsPeakBusyBizCode(bizCode) {
 		return &UpstreamError{
-			HTTPStatus: http.StatusTooManyRequests,
+			HTTPStatus: httpStatus,
 			BizCode:    bizCode,
 			Kind:       ErrorKindSoftRate,
 			Message:    msg,

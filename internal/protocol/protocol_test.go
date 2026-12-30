@@ -232,6 +232,35 @@ func TestClassifyQuotaExhaustedIsHardCredit(t *testing.T) {
 	}
 }
 
+func TestClassifyPeakBusyIsSoftRate(t *testing.T) {
+	// 上游高峰期限流的真实响应形态：HTTP 403 + 业务码 810001 + 引导订阅的文案。
+	peakBody := `{"action":{"kind":"pay-view"},"code":810001,"image_url":"https://example.invalid/peak-busy.png","message":"We're experiencing high demand right now. Please try again shortly, or upgrade to a monthly subscription for priority access."}`
+
+	// 1. 调用侧未携带业务码：应从 body 信封补提 810001，并归为限流短冷却而非会话失效
+	e1 := ClassifyError(http.StatusForbidden, 0, peakBody, 0)
+	if e1.Kind != ErrorKindSoftRate || e1.BizCode != 810001 {
+		t.Fatalf("810001 高峰限流应归类为限流短冷却 soft_rate，实际: %+v", e1)
+	}
+	if e1.HTTPStatus != http.StatusForbidden {
+		t.Fatalf("810001 应保留真实 HTTP 状态 403，实际: %d", e1.HTTPStatus)
+	}
+	if !e1.ShouldFailover() {
+		t.Fatalf("810001 限流应允许切换其它账号重试")
+	}
+
+	// 2. 显式携带业务码
+	e2 := ClassifyError(http.StatusForbidden, 810001, peakBody, 0)
+	if e2.Kind != ErrorKindSoftRate {
+		t.Fatalf("显式 810001 应归类为 soft_rate，实际: %+v", e2)
+	}
+
+	// 3. 回归保护：不带 810001 的裸 403 仍按会话失效处理
+	e3 := ClassifyError(http.StatusForbidden, 0, `{"message":"Forbidden"}`, 0)
+	if e3.Kind != ErrorKindSessionDead {
+		t.Fatalf("无 810001 的 403 仍应为会话失效，实际: %+v", e3)
+	}
+}
+
 func TestParseModelsConfigBothShapes(t *testing.T) {
 	topLevel := `{"models":[{"id":"glm-5","name":"GLM 5","creditConsumptionLevel":"中","input":["text","image"],"reasoning":true}]}`
 	m1, err := ParseModelsConfigJSON([]byte(topLevel), 200, RegionGlobal)

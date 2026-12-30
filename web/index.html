@@ -1355,7 +1355,7 @@ html,body,.term,.titlebar,.card,.usage-kpi,.box,.statusbar,.mobile-bottom-nav,.t
       <span class="dot" style="background:#27c93f"></span>
       <span class="t">autoclaw2api: ~/gateway — zsh<span class="term-cursor" aria-hidden="true"></span></span>
       <div class="right">
-        <span id="hdrVersion">v1.4.0</span>
+        <span id="hdrVersion">v1.4.1</span>
         <button type="button" class="update-pill" id="updateHeaderBadge" onclick="openUpdateModal()" style="display:none">
           <span class="update-dot" aria-hidden="true"></span>
           <span id="updateHeaderText">发现新版</span>
@@ -1954,7 +1954,7 @@ html,body,.term,.titlebar,.card,.usage-kpi,.box,.statusbar,.mobile-bottom-nav,.t
           <div class="form-grid">
             <div class="field">
               <label>当前版本</label>
-              <div id="updCurVer" class="ok" style="font-weight:700">v1.4.0</div>
+              <div id="updCurVer" class="ok" style="font-weight:700">v1.4.1</div>
             </div>
             <div class="field">
               <label>最新版本状态</label>
@@ -2461,21 +2461,21 @@ html,body,.term,.titlebar,.card,.usage-kpi,.box,.statusbar,.mobile-bottom-nav,.t
 <div class="modal-mask" id="updateModal" onclick="if(event.target.id==='updateModal')closeUpdateModal()">
   <div class="modal">
     <div class="modal-head">
-      <h3>发现新版本 · GitHub Release</h3>
+      <h3 id="updModalTitle">发现新版本</h3>
       <button class="btn sm" onclick="closeUpdateModal()">✕ 关闭</button>
     </div>
     <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:8px">
-      <span class="badge" id="updModalCur">v1.4.0</span>
+      <span class="badge" id="updModalCur">v1.4.1</span>
       <span class="dim">→</span>
-      <span class="badge alias" id="updModalLatest">v1.4.0</span>
+      <span class="badge alias" id="updModalLatest">v1.4.1</span>
       <span class="dim" id="updModalPub" style="font-size:12px"></span>
     </div>
     <div class="dim" id="updModalName" style="font-size:12.5px;color:var(--amber);margin-bottom:4px"></div>
     <div class="update-notes-box" id="updModalNotes">暂无详细更新说明。</div>
     <div class="toolbar" style="justify-content:flex-end;margin-bottom:0">
       <button class="btn sm" onclick="dismissCurrentUpdate()">暂忽略此版本</button>
-      <button class="btn sm" onclick="manualCheckUpdate(this)">↻ 重新检查</button>
-      <button class="btn sm primary" onclick="openUpdateReleasePage()">前往 GitHub Release 下载 →</button>
+      <button class="btn sm" onclick="closeUpdateModal()">稍后再说</button>
+      <button class="btn sm primary" onclick="openUpdateReleasePage()">前往下载 →</button>
     </div>
   </div>
 </div>
@@ -2798,6 +2798,13 @@ function applyTheme(name){
 }
 
 function showAuthGate(mode){
+  clearUpdatePollTimers();
+  const badge = document.getElementById('updateHeaderBadge');
+  if (badge) badge.style.display = 'none';
+  const mobOv = document.getElementById('mobileUpdateBannerOverview');
+  if (mobOv) mobOv.classList.remove('show');
+  const mobSet = document.getElementById('mobileUpdateBannerSettings');
+  if (mobSet) mobSet.classList.remove('show');
   const gate = document.getElementById('authGate');
   gate.classList.add('open');
   const isSetup = mode === 'setup';
@@ -2844,6 +2851,7 @@ async function checkPanelAuthAndBoot(){
       return;
     }
     hideAuthGate();
+    scheduleAutoUpdateChecks();
     await refreshAll();
   } catch(e){
     toast('检查认证状态失败: ' + e.message, true);
@@ -2863,6 +2871,7 @@ async function submitPanelSetup(){
     document.getElementById('setupPass2').value = '';
     toast(res.message);
     hideAuthGate();
+    scheduleAutoUpdateChecks();
     await refreshAll();
   } catch(e){
     errEl.textContent = e.message;
@@ -2879,6 +2888,7 @@ async function submitPanelLogin(){
     document.getElementById('loginPass').value = '';
     toast(res.message);
     hideAuthGate();
+    scheduleAutoUpdateChecks();
     await refreshAll();
   } catch(e){
     errEl.textContent = e.message;
@@ -3267,7 +3277,7 @@ async function loadOverview(){
     const st = d.stats || {};
     const ps = d.proxy_stats || {};
     const ms = d.mihomo_stats || {};
-    document.getElementById('hdrVersion').textContent = d.version || 'v1.4.0';
+    document.getElementById('hdrVersion').textContent = d.version || 'v1.4.1';
     if (d.update){
       cachedUpdateInfo = d.update;
       renderUpdateUI();
@@ -5350,9 +5360,27 @@ function renderUsageDetailTable(){
   </table>`;
 }
 
-/* ====== GitHub Release 新版本自动检测 ====== */
+/* ====== GitHub Release 新版本自动检测与主动弹窗 ====== */
 const UPDATE_DISMISS_KEY = 'ac2a_dismissed_update_ver';
 let cachedUpdateInfo = null;
+let autoPromptedUpdateVer = '';
+let updatePollTimers = [];
+
+function clearUpdatePollTimers(){
+  for (const tid of updatePollTimers) clearTimeout(tid);
+  updatePollTimers = [];
+}
+
+function scheduleAutoUpdateChecks(){
+  clearUpdatePollTimers();
+  loadUpdateStatus(true);
+  updatePollTimers.push(setTimeout(() => loadUpdateStatus(true), 4500));
+  updatePollTimers.push(setTimeout(() => loadUpdateStatus(true), 10000));
+}
+
+function hasAnyModalOpen(){
+  return !!document.querySelector('.modal-mask.open, dialog[open], #mobileMoreMask.open');
+}
 
 function getDismissedUpdateVer(){
   try { return localStorage.getItem(UPDATE_DISMISS_KEY) || ''; } catch { return ''; }
@@ -5364,7 +5392,7 @@ function setDismissedUpdateVer(ver){
   } catch {}
 }
 
-function renderUpdateUI(){
+function renderUpdateUI(allowAutoPopup = false){
   const info = cachedUpdateInfo;
   const badge = document.getElementById('updateHeaderBadge');
   const mobOv = document.getElementById('mobileUpdateBannerOverview');
@@ -5377,10 +5405,13 @@ function renderUpdateUI(){
     if (btnView) btnView.style.display = 'none';
     return;
   }
-  const cur = info.current_version || 'v1.4.0';
+  const cur = info.current_version || 'v1.4.1';
   const latest = info.latest_version || cur;
   const repo = info.repo || 'VVVVVVVILK/AutoClawProxyAPI';
   const repoURL = info.repo_url || ('https://github.com/' + repo);
+  const hasUpd = !!(info.has_update && latest);
+  const hasChecked = !!(info.checked_at && !String(info.checked_at).startsWith('0001'));
+
   const curEl = document.getElementById('updCurVer');
   if (curEl) curEl.textContent = cur;
   const repoEl = document.getElementById('updRepoLink');
@@ -5390,52 +5421,62 @@ function renderUpdateUI(){
   }
   const chkEl = document.getElementById('updCheckedAt');
   if (chkEl){
-    chkEl.textContent = (info.checked_at && !String(info.checked_at).startsWith('0001'))
-      ? new Date(info.checked_at).toLocaleString()
-      : '尚未检查';
+    chkEl.textContent = hasChecked ? new Date(info.checked_at).toLocaleString() : '尚未检查';
   }
   const latEl = document.getElementById('updLatestVer');
   if (latEl){
     if (!info.enabled){
       latEl.innerHTML = '<span class="badge">已禁用检查</span>';
-    } else if (info.has_update){
+    } else if (hasUpd){
       latEl.innerHTML = `<span class="badge alias">发现新版 ${esc(latest)}</span>`;
-    } else {
+    } else if (info.last_error){
+      latEl.innerHTML = `<span class="badge err">检查失败：${esc(info.last_error)}</span>`;
+    } else if (hasChecked){
       latEl.innerHTML = `<span class="badge cn">已是最新 (${esc(cur)})</span>`;
+    } else {
+      latEl.innerHTML = '<span class="dim">后台静默检查中...</span>';
     }
   }
-  if (btnView) btnView.style.display = info.has_update ? '' : 'none';
+  if (btnView) btnView.style.display = hasUpd ? '' : 'none';
 
-  const dismissed = getDismissedUpdateVer();
-  const showAlert = !!(info.has_update && latest && dismissed !== latest);
+  // 顶栏徽章与移动端横幅只要有新版本即常驻显示，即使点了「暂忽略此版本」也保留入口，随时可重开弹窗
   if (badge){
-    badge.style.display = showAlert ? 'inline-flex' : 'none';
+    badge.style.display = hasUpd ? 'inline-flex' : 'none';
     const hdrTxt = document.getElementById('updateHeaderText');
     if (hdrTxt) hdrTxt.textContent = `发现新版 ${latest}`;
   }
   if (mobOv){
-    mobOv.classList.toggle('show', showAlert);
+    mobOv.classList.toggle('show', hasUpd);
     const t = document.getElementById('mobUpdTitleOv');
     const s = document.getElementById('mobUpdSubOv');
     if (t) t.textContent = `发现新版本 ${latest}`;
     if (s) s.textContent = `当前 ${cur} · 点击查看更新内容并下载`;
   }
   if (mobSet){
-    mobSet.classList.toggle('show', showAlert);
+    mobSet.classList.toggle('show', hasUpd);
     const t = document.getElementById('mobUpdTitleSet');
     const s = document.getElementById('mobUpdSubSet');
     if (t) t.textContent = `发现新版本 ${latest}`;
     if (s) s.textContent = `当前 ${cur} · 点击查看更新内容并下载`;
   }
+
+  // 主动弹窗：发现新版、未被忽略、本会话未自动弹过、且当前无其他弹窗打开时直接弹出
+  const dismissed = getDismissedUpdateVer();
+  if (allowAutoPopup && hasUpd && dismissed !== latest && autoPromptedUpdateVer !== latest){
+    if (!hasAnyModalOpen()){
+      autoPromptedUpdateVer = latest;
+      openUpdateModal();
+    }
+  }
 }
 
-async function loadUpdateStatus(){
+async function loadUpdateStatus(allowAutoPopup = false){
   try{
     const d = await apiFetch('/api/admin/update');
     cachedUpdateInfo = d;
-    renderUpdateUI();
+    renderUpdateUI(allowAutoPopup);
   } catch {
-    // 任意网络/限流错误静默降级，不打扰用户
+    // 任意网络/限流错误静默降级，不打扰用户、不影响主界面
   }
 }
 
@@ -5444,17 +5485,21 @@ async function manualCheckUpdate(btn){
     try{
       const d = await apiFetch('/api/admin/update/check', { method:'POST' });
       cachedUpdateInfo = d;
+      renderUpdateUI(false);
+      const cur = d.current_version || 'v1.4.1';
       if (d.has_update && d.latest_version){
-        setDismissedUpdateVer('');
-        renderUpdateUI();
         openUpdateModal();
+      } else if (d.throttled){
+        toast('检查过于频繁，请 30 秒后再试');
+      } else if (!d.enabled){
+        toast('更新检查已通过环境变量关闭');
+      } else if (d.last_error || !d.checked_at || String(d.checked_at).startsWith('0001')){
+        toast('检查更新失败：' + (d.last_error || '暂时无法连接 GitHub'), true);
       } else {
-        renderUpdateUI();
-        const cur = d.current_version || 'v1.4.0';
-        toast(d.throttled ? `刚刚已检查，当前为最新版本 ${cur}` : `当前已是最新版本 ${cur}`);
+        toast(`当前已是最新版本 ${cur}`);
       }
     } catch(e) {
-      toast('暂时无法连接 GitHub，请稍后再试', true);
+      toast('检查更新失败：' + (e.message || '暂时无法连接 GitHub'), true);
       throw e;
     }
   });
@@ -5463,11 +5508,19 @@ async function manualCheckUpdate(btn){
 function openUpdateModal(){
   const info = cachedUpdateInfo;
   if (!info) return;
-  document.getElementById('updModalCur').textContent = '当前 ' + (info.current_version || 'v1.4.0');
-  document.getElementById('updModalLatest').textContent = '最新 ' + (info.latest_version || info.current_version || 'v1.4.0');
-  document.getElementById('updModalPub').textContent = info.published_at ? ('发布于 ' + new Date(info.published_at).toLocaleString()) : '';
+  const cur = info.current_version || 'v1.4.1';
+  const latest = info.latest_version || cur;
+  const titleEl = document.getElementById('updModalTitle');
+  if (titleEl){
+    titleEl.textContent = info.has_update ? `发现新版本 ${latest}` : '当前已是最新版本';
+  }
+  document.getElementById('updModalCur').textContent = cur;
+  document.getElementById('updModalLatest').textContent = latest;
+  document.getElementById('updModalPub').textContent = info.published_at ? ('发布时间：' + new Date(info.published_at).toLocaleString()) : '';
   document.getElementById('updModalName').textContent = info.release_name || '';
-  document.getElementById('updModalNotes').textContent = info.release_notes || '本次发布暂无详细更新说明，可前往 GitHub Release 页面查看完整变更。';
+  document.getElementById('updModalNotes').textContent = (info.release_notes && info.release_notes.trim())
+    ? info.release_notes.trim()
+    : '本次发布暂无详细更新说明，可点击下方「前往下载」前往 GitHub Release 页面查看完整变更。';
   document.getElementById('updateModal').classList.add('open');
 }
 
@@ -5481,19 +5534,21 @@ function openUpdateReleasePage(){
 }
 
 function dismissCurrentUpdate(){
-  if (cachedUpdateInfo && cachedUpdateInfo.latest_version){
-    setDismissedUpdateVer(cachedUpdateInfo.latest_version);
+  const latest = cachedUpdateInfo && cachedUpdateInfo.latest_version ? cachedUpdateInfo.latest_version : '';
+  if (latest){
+    setDismissedUpdateVer(latest);
+    autoPromptedUpdateVer = latest;
   }
   closeUpdateModal();
-  renderUpdateUI();
-  toast('已忽略该版本更新提醒');
+  renderUpdateUI(false);
+  toast(latest ? `已暂忽略 ${latest} 的自动弹窗（顶栏徽章仍保留）` : '已暂忽略该版本自动弹窗');
 }
 
 async function refreshAll(btn){
   return withBtnLoading(btn, async () => {
     await Promise.all([loadAPIKeys(), loadModels(), loadMihomoStatus()]);
     await Promise.all([loadOverview(), loadAccounts(), loadProxies()]);
-    loadUpdateStatus();
+    loadUpdateStatus(false);
   });
 }
 
